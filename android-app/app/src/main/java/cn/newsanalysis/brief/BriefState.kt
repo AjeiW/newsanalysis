@@ -1,0 +1,295 @@
+package cn.newsanalysis.brief
+
+import android.app.Application
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
+
+class BriefState(app: Application) : AndroidViewModel(app) {
+    private val vault = Vault(app)
+    var session by mutableStateOf(vault.session())
+        private set
+    var prefs by mutableStateOf(Prefs())
+    var model by mutableStateOf(Model())
+        private set
+    var busy by mutableStateOf(false)
+        private set
+    var message by mutableStateOf("")
+    var watch by mutableStateOf(false)
+        private set
+    var category by mutableStateOf("")
+        private set
+    var settings by mutableStateOf(false)
+    var fundPage by mutableStateOf(false)
+    var fundQuery by mutableStateOf("")
+    var fundWatch by mutableStateOf(true)
+        private set
+    var fundResults by mutableStateOf<JSONObject?>(null)
+        private set
+    var fund by mutableStateOf<JSONObject?>(null)
+        private set
+    var items by mutableStateOf(listOf<JSONObject>())
+        private set
+    var cursor by mutableStateOf("")
+        private set
+    var article by mutableStateOf<JSONObject?>(null)
+    var analysis by mutableStateOf<String?>(null)
+        private set
+    var sources by mutableStateOf(listOf<JSONObject>())
+        private set
+    private var pendingId: String? = null
+    var ready by mutableStateOf(false)
+        private set
+
+    init {
+        if (session != null) refresh()
+    }
+
+    private fun action(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        message = ""
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: RequestError) {
+                if (e.status == 401 && session != null) clearSession()
+                message = e.message.orEmpty()
+            } catch (e: IOException) {
+                message = "请求未完成，请检查网络和服务地址"
+            } catch (e: Exception) {
+                message = "数据格式异常或本机存储不可用"
+            } finally {
+                busy = false
+                if (ready && pendingId != null) {
+                    val id = pendingId!!
+                    pendingId = null
+                    open(id)
+                }
+            }
+        }
+    }
+
+    fun requestCode(email: String) = action {
+        withContext(Dispatchers.IO) {
+            api("/auth/code", method = "POST", data = JSONObject().put("email", email.trim()))
+        }
+        message = "验证码已发送，5 分钟内有效"
+    }
+
+    fun login(email: String, code: String) = action {
+        session = withContext(Dispatchers.IO) {
+            val body = JSONObject().put("email", email.trim()).put("code", code.trim())
+                .put("installation", vault.installation)
+            vault.setSession(api("/auth/login", method = "POST", data = body))
+            checkNotNull(vault.session())
+        }
+        load()
+    }
+
+    private fun clearSession() {
+        vault.setSession(null)
+        session = null
+        ready = false
+        items = emptyList()
+        article = null
+        cursor = ""
+        model = Model()
+        analysis = null
+        sources = emptyList()
+        fundPage = false
+        fundWatch = true
+        fundQuery = ""
+        fundResults = null
+        fund = null
+        settings = false
+        watch = false
+        category = ""
+        prefs = Prefs()
+        pendingId = null
+        DigestJob.schedule(getApplication(), false)
+    }
+
+    fun logout() = action {
+        val current = session
+        clearSession()
+        withContext(Dispatchers.IO) { api("/auth/session", current, "DELETE") }
+    }
+
+    private suspend fun load() {
+        val current = session ?: return
+        if (!ready) {
+            prefs = withContext(Dispatchers.IO) { api("/me/preferences", current).prefs() }
+            model = vault.model(current.email)
+            DigestJob.schedule(getApplication(), prefs.enabled)
+            ready = true
+        }
+        fetchPage(false)
+    }
+
+    private suspend fun fetchPage(more: Boolean) {
+        val current = session ?: return
+        val after = if (more) cursor else ""
+        val page = withContext(Dispatchers.IO) { api("/reports?watch=$watch&category=$category&cursor=$after", current) }
+        val rows = page.getJSONArray("items")
+        val fresh = List(rows.length()) { rows.getJSONObject(it) }
+        if (category.isNotEmpty() && fresh.any { it.optString("category") != category }) {
+            message = "当前资讯服务未支持分类，请先更新后端"
+            return
+        }
+        items = if (more) items + fresh else fresh
+        cursor = page.getString("cursor")
+    }
+
+    fun refresh() = action { load() }
+    fun searchFunds(watchOnly: Boolean) = action {
+        fundPage = true
+        fundWatch = watchOnly
+        fundResults = null
+        if (watchOnly) fundQuery = ""
+        val q = URLEncoder.encode(fundQuery.trim(), "UTF-8")
+        fundResults = withContext(Dispatchers.IO) { api("/funds?watch=$watchOnly&q=$q", session) }
+    }
+
+    fun openFund(code: String) = action {
+        val response = withContext(Dispatchers.IO) { api("/funds/$code", session) }
+        if (fundPage) fund = response
+    }
+
+    fun toggleFund() = action {
+        val current = fund ?: return@action
+        val code = current.getString("code")
+        val enabled = !current.getBoolean("watched")
+        val saved = withContext(Dispatchers.IO) {
+            api("/funds/$code/watch?enabled=$enabled", session, "PUT").getBoolean("watched")
+        }
+        if (fund === current) fund = JSONObject().apply {
+            current.keys().forEach { put(it, current.get(it)) }
+            put("watched", saved)
+        }
+        val results = fundResults ?: return@action
+        val rows = results.getJSONArray("items")
+        for (i in 0 until rows.length()) {
+            val row = rows.getJSONObject(i)
+            if (row.getString("code") == code) {
+                if (fundWatch && !saved) rows.remove(i) else row.put("watched", saved)
+                break
+            }
+        }
+        fundResults = JSONObject(results.toString())
+    }
+
+    fun leaveFund() {
+        if (fund != null) fund = null else fundPage = false
+    }
+    fun next() = action { fetchPage(true) }
+    fun filter(selected: Boolean, section: String) = action {
+        if (watch != selected || category != section) {
+            items = emptyList()
+            cursor = ""
+            watch = selected
+            category = section
+        }
+        load()
+    }
+
+    fun save(value: Prefs) = action {
+        prefs = withContext(Dispatchers.IO) { api("/me/preferences", session, "PUT", value.json()).prefs() }
+        DigestJob.schedule(getApplication(), prefs.enabled)
+        settings = false
+        items = emptyList()
+        cursor = ""
+        fetchPage(false)
+        message = "自选与提醒已保存"
+    }
+
+    fun saveModel(value: Model?) = action {
+        val email = session!!.email
+        vault.saveModel(email, value)
+        model = value ?: Model()
+        message = if (value == null) "已删除本机模型配置" else "模型配置已保存到本机"
+        analysis = article?.takeIf { it.canExplain() }?.let { vault.analysis(cacheId(it)) }
+    }
+
+    private fun cacheId(report: JSONObject) = hash(listOf(session!!.email, report.getString("id"),
+        report.optJSONObject("document")?.optString("checksum") ?: report.optString("content"),
+        model.base, model.name).joinToString("\u0000"))
+
+    fun checkSources() = action {
+        val rows = withContext(Dispatchers.IO) { api("/sources", session).getJSONArray("items") }
+        sources = List(rows.length()) { rows.getJSONObject(it) }
+    }
+
+    fun fromNotification(id: String) {
+        if (!id.matches(Regex("[a-f0-9]{64}")) || session == null) return
+        if (busy || !ready) pendingId = id else open(id)
+    }
+
+    fun open(id: String) = action {
+        val row = withContext(Dispatchers.IO) { api("/reports/$id", session) }
+        settings = false
+        showArticle(row)
+    }
+
+    private fun showArticle(row: JSONObject) {
+        article = row
+        analysis = if (row.canExplain()) vault.analysis(cacheId(row)) else null
+    }
+
+    fun requestDocument() = action {
+        val row = article ?: return@action
+        val path = "/reports/" + row.getString("id")
+        val current = session ?: return@action
+        val fresh = withContext(Dispatchers.IO) {
+            api("$path/document", current, "POST")
+            api(path, current)
+        }
+        if (article === row) showArticle(fresh)
+    }
+
+    suspend fun pollDocument(row: JSONObject) {
+        val current = session ?: return
+        val path = "/reports/" + row.getString("id")
+        repeat(15) {
+            delay(3000)
+            if (article !== row || current != session) return
+            val fresh = try {
+                withContext(Dispatchers.IO) { api(path, current) }
+            } catch (_: IOException) {
+                return
+            } catch (_: org.json.JSONException) {
+                return
+            }
+            if (article !== row || current != session) return
+            if (fresh.optJSONObject("document")?.optString("status") !in listOf("queued", "processing")) {
+                showArticle(fresh)
+                return
+            }
+        }
+    }
+
+    fun analyze() = action {
+        val row = article ?: return@action
+        if (!row.canExplain()) return@action
+        val id = cacheId(row)
+        val config = model
+        val result = withContext(Dispatchers.IO) {
+            val text = explain(config, row)
+            vault.cache(id, text)
+            text
+        }
+        if (article === row) analysis = result
+    }
+}
