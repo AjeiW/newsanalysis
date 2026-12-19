@@ -37,6 +37,13 @@ fund_details = sa.Table(
     sa.Column("next_try", sa.BigInteger, nullable=False, default=0),
     sa.Column("message", sa.Text, nullable=False, default=""),
 )
+fund_trade_rules = sa.Table(
+    "fund_trade_rules", metadata,
+    sa.Column("code", sa.String(6), primary_key=True),
+    sa.Column("fetched", sa.BigInteger, primary_key=True),
+    sa.Column("checked", sa.BigInteger, nullable=False),
+    sa.Column("terms", sa.JSON, nullable=False),
+)
 fund_navs = sa.Table(
     "fund_navs", metadata,
     sa.Column("code", sa.String(6), primary_key=True),

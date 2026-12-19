@@ -22,7 +22,7 @@ from .collector import BEIJING, backfill, collect, indexed_reports, make_digests
 from .database import (codes, devices, digests, documents, engine_for, insert_once, receipts,
                        report_meta, reports, sessions, source_runs, source_state, users)
 from .documents import DOCUMENT_SOURCES, describe, document_for, process_next
-from . import funds
+from . import funds, trade
 from .news import CATEGORIES
 from .push import notify
 from .sources import SOURCES
@@ -207,6 +207,10 @@ def create_app(engine=None, deliver=send_code, *, jobs=True):
     @app.get(prefix + "/funds/{code}")
     def fund_detail(code: str, session=Depends(authenticate)):
         return funds.detail(engine, code, session["email"])
+
+    @app.post(prefix + "/funds/{code}/trade-check")
+    def check_trade(code: str, body: trade.TradeInput, session=Depends(authenticate)):
+        return trade.check(engine, code, body)
 
     @app.put(prefix + "/funds/{code}/watch")
     def watch_fund(code: str, enabled: bool, session=Depends(authenticate)):

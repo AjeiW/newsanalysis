@@ -133,3 +133,20 @@ def fees(code, text):
                 for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", body, re.I | re.S)]
         tables[title] = [row for row in rows if len(row) == 2 and all(row)]
     return dict(buy=tables.get("申购费率", []), sell=tables.get("赎回费率", []))
+
+
+def trade_terms(code, text):
+    rates = fees(code, text)  # Checks the code in the source title.
+    labels = {"申购状态", "赎回状态", "申购起点", "首次购买", "追加购买", "持仓上限",
+              "日累计申购限额", "最小赎回份额", "部分赎回最低保留份额", "买入确认日", "卖出确认日"}
+    values = {}
+    for row in re.findall(r"<tr\b[^>]*>(.*?)</tr>", text, re.I | re.S):
+        cells = [clean(v) for v in re.findall(r"<td\b[^>]*>(.*?)</td>", row, re.I | re.S)]
+        for key, value in zip(cells[::2], cells[1::2]):
+            if key in labels and value:
+                if key in values and values[key] != value:
+                    raise ValueError("交易条件冲突")
+                values[key] = value
+    if not {"申购状态", "赎回状态"} <= values.keys():
+        raise ValueError("缺少申赎状态")
+    return dict(code=code, url=f"{BASE}jjfl_{code}.html", fields=values, **rates)

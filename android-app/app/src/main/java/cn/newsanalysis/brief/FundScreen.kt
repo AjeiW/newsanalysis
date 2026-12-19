@@ -157,7 +157,7 @@ private fun NavGraph(points: List<NavPoint>) {
 }
 
 @Composable
-private fun FundLine(label: String, text: String) {
+internal fun FundLine(label: String, text: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(label, Modifier.weight(0.85f), color = subtle, fontSize = 14.sp)
         Text(text, Modifier.weight(1.35f), fontSize = 14.sp)
@@ -165,7 +165,7 @@ private fun FundLine(label: String, text: String) {
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(16.dp)) {
             Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -183,6 +183,12 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
     val last = points.lastOrNull()
     val context = LocalContext.current
     var history by rememberSaveable(code) { mutableStateOf(false) }
+    var trading by rememberSaveable(code) { mutableStateOf(false) }
+    if (trading) {
+        BackHandler { trading = false }
+        TradeScreen(item, state) { trading = false }
+        return
+    }
     if (history) {
         BackHandler { history = false }
         Column {
@@ -217,6 +223,10 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
                 Text(item.getString("name"), fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 Text("$code  ·  " + item.getString("market") + "  ·  " + item.getString("kind"), color = subtle)
                 if (item.optString("warning").isNotBlank()) Text(item.getString("warning"), color = warning)
+                FilledTonalButton({ trading = true }, enabled = !state.busy,
+                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                    Text(if (item.getString("market") == "场内 ETF") "场内交易规则与佣金试算" else "申赎规则与费用试算")
+                }
             }
             if (last != null) item {
                 Section("净值走势") {

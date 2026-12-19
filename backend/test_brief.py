@@ -57,6 +57,15 @@ class BriefTest(unittest.TestCase):
             self.assertEqual([r["code"] for r in rows], ["000001"])
         self.assertEqual(self.client.get(path + "/000002", headers=a).status_code, 422)
         self.assertEqual(self.client.get(path + "/123", headers=a).status_code, 400)
+        check = path + "/000001/trade-check"
+        body = {"side": "buy", "channel": "ttfund", "amount": "100.00"}
+        self.assertEqual(self.client.post(check, json=body).status_code, 401)
+        for bad in (dict(amount="-1"), dict(amount="0.001"), dict(price="1.0001"), dict(side="transfer")):
+            self.assertEqual(self.client.post(check, json=body | bad, headers=a).status_code, 422)
+        with patch("backend.funds.trade_snapshot", return_value=None):
+            result = self.client.post(check, json=body, headers=a).json()
+            self.assertEqual(result["status"], "unknown")
+            self.assertNotIn("申购费试算", result["facts"])
         target = path + "/000001/watch?enabled="
         for _ in range(2):
             self.assertTrue(self.client.put(target + "true", headers=a).json()["watched"])

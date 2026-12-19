@@ -11,13 +11,14 @@ import sqlalchemy as sa
 from fastapi import HTTPException
 
 from . import fund_source as src
-from .database import fund_details, fund_navs, fund_watch, funds, insert_once, source_state
+from .database import fund_details, fund_navs, fund_trade_rules, fund_watch, funds, insert_once, source_state
 from .sources import BEIJING, cooldown
 
 logger = logging.getLogger("brief")
 DAY = 86400
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": src.BASE}
-FUND_SOURCES = {"fund_catalog": "天天基金 · 目录", "fund_data": "天天基金 · 档案与净值"}
+FUND_SOURCES = {"fund_catalog": "天天基金 · 目录", "fund_data": "天天基金 · 档案与净值",
+                "fund_rules": "天天基金 · 申赎规则"}
 ERRORS = (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, OverflowError, OSError)
 directory_lock = threading.Lock()
 sync_lock = threading.Lock()
@@ -109,6 +110,51 @@ def latest(conn, code, start=""):
     return {r["day"]: r for r in conn.execute(query).mappings()}
 
 
+def latest_terms(conn, code):
+    return conn.execute(sa.select(fund_trade_rules).where(fund_trade_rules.c.code == code)
+                        .order_by(fund_trade_rules.c.fetched.desc()).limit(1)).mappings().first()
+
+
+def save_terms(conn, code, now, terms):
+    old = latest_terms(conn, code)
+    if old and old["terms"] == terms:
+        conn.execute(fund_trade_rules.update().where(fund_trade_rules.c.code == code,
+                     fund_trade_rules.c.fetched == old["fetched"]).values(checked=now))
+    else:
+        insert_once(conn, fund_trade_rules, dict(code=code, fetched=now, checked=now, terms=terms))
+
+
+def trade_snapshot(engine, code):
+    """Reuse a recent detail fetch. Never use a stale snapshot to approve an order."""
+    with sync_lock:
+        now = int(time.time())
+        with engine.connect() as conn:
+            old = latest_terms(conn, code)
+            if old and 0 <= now - old["checked"] < 900:
+                return old
+            states = {row["source"]: row for row in conn.execute(sa.select(source_state).where(
+                source_state.c.source.in_(("fund_rules", "fund_data")))).mappings()}
+        if any(s["next_try"] > now for s in states.values()):
+            return old
+        try:
+            with httpx.Client(timeout=6, headers=HEADERS) as client:
+                text = client.get(f"{src.BASE}jjfl_{code}.html").raise_for_status().text
+            terms = src.trade_terms(code, text)
+            status = dict(last_ok=now, failures=0, next_try=0, message="")
+        except ERRORS as exc:
+            terms = None
+            failures = states.get("fund_rules", {}).get("failures", 0) + 1
+            delay, message = cooldown(exc, failures, now)
+            status = dict(failures=failures, next_try=now + delay, message=message)
+            logger.warning("基金规则 %s %s，%s 秒后再试", code, type(exc).__name__, delay)
+        with engine.begin() as conn:
+            insert_once(conn, source_state, {"source": "fund_rules"})
+            conn.execute(source_state.update().where(source_state.c.source == "fund_rules").values(**status))
+            if terms:
+                save_terms(conn, code, now, terms)
+            return latest_terms(conn, code)
+
+
 def sync(engine, code):
     # Single worker, with a second cache check for simultaneous detail requests.
     with sync_lock:
@@ -122,16 +168,21 @@ def sync(engine, code):
             last = conn.scalar(sa.select(sa.func.max(fund_navs.c.day)).where(fund_navs.c.code == code))
             health = conn.execute(sa.select(source_state).where(
                 source_state.c.source == "fund_data")).mappings().first()
+            rule_pause = conn.scalar(sa.select(source_state.c.next_try).where(source_state.c.source == "fund_rules"))
         if health and health["next_try"] > now:
             return dict(state, message="基金来源暂停，暂用已缓存数据")
         update, rows, warnings = {}, {}, []
         errors = []
+        terms = None
         with httpx.Client(timeout=6, headers=HEADERS) as client:
             if now - state["profile_at"] >= DAY:
                 try:
                     info = src.profile(code, client.get(f"{src.BASE}jbgk_{code}.html").raise_for_status().text)
                     try:
-                        info.update(src.fees(code, client.get(info["fees_url"]).raise_for_status().text))
+                        if rule_pause and rule_pause > now:
+                            raise ValueError("规则来源退避中")
+                        terms = src.trade_terms(code, client.get(info["fees_url"]).raise_for_status().text)
+                        info.update(buy=terms["buy"], sell=terms["sell"])
                     except ERRORS as exc:
                         warnings.append("分档费率未更新")
                         errors.append(exc)
@@ -182,6 +233,10 @@ def sync(engine, code):
             logger.warning("基金 %s %s %s", code, "，".join(warnings), type(errors[-1]).__name__)
         update.update(message="，".join(warnings), next_try=now + delay)
         with engine.begin() as conn:
+            if terms:
+                save_terms(conn, code, now, terms)
+                conn.execute(source_state.update().where(source_state.c.source == "fund_rules")
+                             .values(last_ok=now, failures=0, next_try=0, message=""))
             insert_once(conn, source_state, {"source": "fund_data"})
             conn.execute(source_state.update().where(source_state.c.source == "fund_data")
                          .values(**health_update))
