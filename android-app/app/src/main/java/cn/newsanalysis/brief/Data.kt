@@ -92,7 +92,11 @@ private fun request(address: String, method: String, token: String, body: JSONOb
     try {
         connection.requestMethod = method
         connection.connectTimeout = 10000
-        connection.readTimeout = if (model) 60000 else 15000
+        connection.readTimeout = when {
+            model -> 60000
+            address.endsWith("/analysis") || address.endsWith("/portfolio") -> 30000
+            else -> 15000
+        }
         connection.instanceFollowRedirects = false
         connection.useCaches = false
         if (token.isNotEmpty()) connection.setRequestProperty("Authorization", "Bearer $token")

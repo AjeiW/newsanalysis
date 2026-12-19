@@ -168,6 +168,13 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         if (fundPage) fund = response
     }
 
+    fun loadMarket(code: String, portfolio: Boolean, done: (JSONObject) -> Unit) = action {
+        val current = fund ?: return@action
+        val path = if (portfolio) "portfolio" else "analysis"
+        val result = withContext(Dispatchers.IO) { api("/funds/$code/$path", session) }
+        if (fund === current && result.getString("code") == code) done(result)
+    }
+
     fun checkTrade(code: String, input: JSONObject, done: (JSONObject) -> Unit) = action {
         val current = fund ?: return@action
         val result = withContext(Dispatchers.IO) {

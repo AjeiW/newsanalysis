@@ -22,7 +22,7 @@ from .collector import BEIJING, backfill, collect, indexed_reports, make_digests
 from .database import (codes, devices, digests, documents, engine_for, insert_once, receipts,
                        report_meta, reports, sessions, source_runs, source_state, users)
 from .documents import DOCUMENT_SOURCES, describe, document_for, process_next
-from . import funds, trade
+from . import funds, market, trade
 from .news import CATEGORIES
 from .push import notify
 from .sources import SOURCES
@@ -208,6 +208,14 @@ def create_app(engine=None, deliver=send_code, *, jobs=True):
     def fund_detail(code: str, session=Depends(authenticate)):
         return funds.detail(engine, code, session["email"])
 
+    @app.get(prefix + "/funds/{code}/analysis")
+    def fund_analysis(code: str, session=Depends(authenticate)):
+        return market.analyze(engine, code)
+
+    @app.get(prefix + "/funds/{code}/portfolio")
+    def fund_portfolio(code: str, session=Depends(authenticate)):
+        return market.portfolio(engine, code)
+
     @app.post(prefix + "/funds/{code}/trade-check")
     def check_trade(code: str, body: trade.TradeInput, session=Depends(authenticate)):
         return trade.check(engine, code, body)
@@ -297,7 +305,7 @@ def create_app(engine=None, deliver=send_code, *, jobs=True):
                                        .group_by(reports.c.source)).all())
             return {"items": [{"source": key, "name": name, **states.get(key, {}),
                                "latest_published": newest.get(name, 0), "last_24h": totals.get(key, {})}
-                                for key, name in (SOURCES | DOCUMENT_SOURCES | funds.FUND_SOURCES).items()]}
+                                for key, name in (SOURCES | DOCUMENT_SOURCES | funds.FUND_SOURCES | market.SOURCES).items()]}
 
     @app.put(prefix + "/me/device")
     def register(body: Device, session=Depends(authenticate)):

@@ -44,6 +44,13 @@ fund_trade_rules = sa.Table(
     sa.Column("checked", sa.BigInteger, nullable=False),
     sa.Column("terms", sa.JSON, nullable=False),
 )
+fund_series = sa.Table(
+    "fund_series", metadata,
+    sa.Column("resource", sa.String(48), primary_key=True),
+    sa.Column("fetched", sa.BigInteger, primary_key=True),
+    sa.Column("checked", sa.BigInteger, nullable=False),
+    sa.Column("payload", sa.JSON, nullable=False),
+)
 fund_navs = sa.Table(
     "fund_navs", metadata,
     sa.Column("code", sa.String(6), primary_key=True),

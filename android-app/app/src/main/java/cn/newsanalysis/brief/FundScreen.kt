@@ -184,6 +184,12 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
     val context = LocalContext.current
     var history by rememberSaveable(code) { mutableStateOf(false) }
     var trading by rememberSaveable(code) { mutableStateOf(false) }
+    var analysis by rememberSaveable(code) { mutableStateOf(false) }
+    if (analysis) {
+        BackHandler { analysis = false }
+        MarketScreen(item, state) { analysis = false }
+        return
+    }
     if (trading) {
         BackHandler { trading = false }
         TradeScreen(item, state) { trading = false }
@@ -226,6 +232,9 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
                 FilledTonalButton({ trading = true }, enabled = !state.busy,
                     modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) {
                     Text(if (item.getString("market") == "场内 ETF") "场内交易规则与佣金试算" else "申赎规则与费用试算")
+                }
+                Button({ analysis = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (item.getString("market") == "场内 ETF") "日线行情与风险分析" else "收益风险与季度持仓")
                 }
             }
             if (last != null) item {

@@ -57,6 +57,10 @@ class BriefTest(unittest.TestCase):
             self.assertEqual([r["code"] for r in rows], ["000001"])
         self.assertEqual(self.client.get(path + "/000002", headers=a).status_code, 422)
         self.assertEqual(self.client.get(path + "/123", headers=a).status_code, 400)
+        for suffix in ("/analysis", "/portfolio"):
+            self.assertEqual(self.client.get(path + "/000001" + suffix).status_code, 401)
+            self.assertEqual(self.client.get(path + "/123" + suffix, headers=a).status_code, 400)
+            self.assertEqual(self.client.get(path + "/000002" + suffix, headers=a).status_code, 422)
         check = path + "/000001/trade-check"
         body = {"side": "buy", "channel": "ttfund", "amount": "100.00"}
         self.assertEqual(self.client.post(check, json=body).status_code, 401)
