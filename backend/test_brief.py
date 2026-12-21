@@ -37,6 +37,31 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(self.client.post("/api/v1/auth/login", json=body).status_code, 401)
         return {"Authorization": "Bearer " + result.json()["token"]}
 
+    def test_cached_hugangshen_fund_can_be_opened_and_recorded(self):
+        with self.db.begin() as conn:
+            conn.execute(source_state.insert().values(source="fund_catalog", last_ok=self.stamp,
+                                                      next_try=self.stamp + 86400))
+            conn.execute(funds.insert(), [
+                dict(code="026448", name="大摩沪港深科技混合A", kind="混合型-偏股", market="", initials="DMHGSKJHHA"),
+                dict(code="026449", name="大摩沪港深科技混合C", kind="混合型-偏股", market="", initials="DMHGSKJHHC"),
+                dict(code="000003", name="沪港深混合(QDII)", kind="混合型", market="", initials="HGS")])
+            for code in ("026448", "026449"):
+                conn.execute(fund_details.insert().values(code=code, profile={"manager": "示例"},
+                                                          next_try=self.stamp + 300))
+        self.client = TestClient(create_app(self.db, self.codes.__setitem__, jobs=False))
+        headers = self.login("a@example.org")
+        path = "/api/v1/funds"
+        for code in ("026448", "026449"):
+            result = self.client.get(path, params={"q": code}, headers=headers).json()
+            self.assertEqual(result["updated"], self.stamp)
+            self.assertEqual(result["items"][0]["market"], "场外基金")
+            self.assertEqual(self.client.get(path + "/" + code, headers=headers).json()["code"], code)
+            lot = dict(code=code, version=0, shares="100", cost="100", bought="2026-05-11",
+                       confirmed="2026-05-12", channel="ttfund")
+            response = self.client.put("/api/v1/me/holdings/" + str(uuid4()), headers=headers, json=lot)
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(path + "/000003", headers=headers).status_code, 422)
+
     def test_fund_search_watch_and_detail(self):
         path = "/api/v1/funds"
         self.assertEqual(self.client.get(path).status_code, 401)
@@ -57,7 +82,7 @@ class BriefTest(unittest.TestCase):
             self.assertEqual([r["code"] for r in rows], ["000001"])
         self.assertEqual(self.client.get(path + "/000002", headers=a).status_code, 422)
         self.assertEqual(self.client.get(path + "/123", headers=a).status_code, 400)
-        for suffix in ("/analysis", "/portfolio"):
+        for suffix in ("/analysis", "/portfolio", "/backtest"):
             self.assertEqual(self.client.get(path + "/000001" + suffix).status_code, 401)
             self.assertEqual(self.client.get(path + "/123" + suffix, headers=a).status_code, 400)
             self.assertEqual(self.client.get(path + "/000002" + suffix, headers=a).status_code, 422)

@@ -168,9 +168,16 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         if (fundPage) fund = response
     }
 
-    fun loadMarket(code: String, portfolio: Boolean, done: (JSONObject) -> Unit) = action {
+    fun personal(path: String, method: String = "GET", body: JSONObject? = null,
+                 done: (JSONObject) -> Unit) = action {
+        val owner = session ?: return@action
+        val result = withContext(Dispatchers.IO) { api("/me/$path", owner, method, body) }
+        if (session === owner && fundPage) done(result)
+    }
+
+    fun loadMarket(code: String, path: String, done: (JSONObject) -> Unit) = action {
         val current = fund ?: return@action
-        val path = if (portfolio) "portfolio" else "analysis"
+        require(path in setOf("portfolio", "analysis", "backtest"))
         val result = withContext(Dispatchers.IO) { api("/funds/$code/$path", session) }
         if (fund === current && result.getString("code") == code) done(result)
     }

@@ -14,11 +14,25 @@ BASE = "https://fundf10.eastmoney.com/"
 
 def market(name, kind):
     if not kind.startswith(("股票型", "混合型", "指数型-股票")) or re.search(
-            r"QDII|LOF|港股|恒生|香港|沪港深|跨境|美股|全球|纳斯达克|标普|日本|日经|后端|REIT|商品|养老目标", name, re.I):
+            r"QDII|LOF|港股|恒生|香港|跨境|美股|全球|纳斯达克|标普|日本|日经|后端|REIT|商品|养老目标", name, re.I):
+        return ""
+    if "沪港深" in name and (not kind.startswith("混合型") or "ETF" in name.upper()):
         return ""
     if "ETF" in name.upper() and "联接" not in name:
         return "场内 ETF" if kind == "指数型-股票" else ""
     return "场外基金"
+
+
+def special_calendar(item):
+    name = item["name"]
+    if re.search("持有|锁定|定开|定期开放|滚动|封闭|港股|QDII", name, re.I):
+        return True
+    if "沪港深" not in name:
+        return False
+    # 沪深交易日开放，临时暂停仍以渠道为准。管理人 2026-03-04 公告第 1 页
+    # https://www.morganstanleyfunds.com.cn/upload/202603/04/202603040855111549.pdf
+    verified = {"026448": "大摩沪港深科技混合A", "026449": "大摩沪港深科技混合C"}
+    return not (item.get("kind", "").startswith("混合型") and verified.get(item["code"]) == name)
 
 
 def catalog(text):

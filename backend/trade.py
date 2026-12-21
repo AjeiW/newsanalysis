@@ -8,7 +8,7 @@ from typing import Literal
 import sqlalchemy as sa
 from pydantic import BaseModel, Field
 
-from . import funds
+from . import fund_source, funds
 from .database import fund_navs
 from .sources import BEIJING
 
@@ -107,7 +107,7 @@ def otc(item, order, now, terms, nav, facts, blocked, unknown):
         blocked.append("渠道显示" + state)
     elif state not in (("开放申购", "限大额") if buy else ("开放赎回",)):
         unknown.append("渠道开放状态不明确")
-    special = re.search("持有|锁定|定开|定期开放|滚动|封闭|港股|沪港深|QDII", item["name"], re.I)
+    special = fund_source.special_calendar(item)
     if special:
         unknown.append("特殊开放日或锁定期须按合同和批次核实")
     today = now.date()

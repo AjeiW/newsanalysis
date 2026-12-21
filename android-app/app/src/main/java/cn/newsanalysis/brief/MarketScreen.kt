@@ -27,14 +27,14 @@ private val blue = Color(0xff365db1)
 private val muted = Color(0xff536e68)
 private val grid = Color(0xffdce6e3)
 
-private fun Double.fmt(digits: Int = 2) = String.format(Locale.ROOT, "%." + digits + "f", this)
+internal fun Double.fmt(digits: Int = 2) = String.format(Locale.ROOT, "%." + digits + "f", this)
 
-private fun JSONObject.rows(key: String): List<JSONObject> {
+internal fun JSONObject.rows(key: String): List<JSONObject> {
     val a = optJSONArray(key) ?: return emptyList()
     return List(a.length()) { a.getJSONObject(it) }
 }
 
-private fun JSONObject.stamp(key: String): String {
+internal fun JSONObject.stamp(key: String): String {
     val t = optLong(key)
     return if (t > 0) Instant.ofEpochSecond(t).atOffset(ZoneOffset.ofHours(8))
         .format(DateTimeFormatter.ofPattern("MM-dd HH:mm")) else "未取得"
@@ -49,7 +49,7 @@ internal fun normalized(rows: List<JSONObject>, key: String): List<Double> {
 internal fun barAt(fraction: Float, count: Int) = (fraction * count).toInt().coerceIn(0, count - 1)
 
 @Composable
-private fun Hint(text: String, color: Color = muted) {
+internal fun Hint(text: String, color: Color = muted) {
     Text(text, fontSize = 13.sp, color = color, lineHeight = 19.sp)
 }
 
@@ -61,7 +61,7 @@ internal fun MarketScreen(item: JSONObject, state: BriefState, back: () -> Unit)
     var response by remember(code, portfolio) { mutableStateOf<JSONObject?>(null) }
     fun load() {
         response = null
-        state.loadMarket(code, portfolio) { response = it }
+        state.loadMarket(code, if (portfolio) "portfolio" else "analysis") { response = it }
     }
     LaunchedEffect(code, portfolio) { load() }
     Column {

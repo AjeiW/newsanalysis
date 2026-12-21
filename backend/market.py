@@ -192,7 +192,7 @@ def calculate(days, navs, actions, bars, index, warnings):
         p["value"] for p in points[-n:]) for n in (20, 60) if len(points) >= n})
 
 
-def analyze(engine, code):
+def load_series(engine, code, *, include_etf_actions=False):
     item = funds.lookup(engine, code)
     state = funds.sync(engine, code)
     etf = item["market"] == "场内 ETF"
@@ -216,13 +216,23 @@ def analyze(engine, code):
             security = ("1." if code.startswith("5") else "0.") + code
             bars, checked, provider = quotes(engine, client, security, True, days[-1], warnings)
             bars = {d: row for d, row in bars.items() if d <= days[-1]}
-        else:
-            actions, checked = snapshot(engine, "fund_actions", "actions:" + code, 3600,
+        if not etf or include_etf_actions:
+            actions, action_at = snapshot(engine, "fund_actions", "actions:" + code, 3600,
                 lambda: src.actions(code, client.get(f"{src.BASE}fhsp_{code}.html").raise_for_status().text),
                 warnings, "分红拆分")
-            if now.timestamp() - checked >= 3600:
+            if not etf:
+                checked = action_at
+            if now.timestamp() - action_at >= 3600:
                 actions = None
         index, index_at, index_source = quotes(engine, client, symbol, False, days[-1], warnings)
+    meta = dict(checked=checked, nav_checked=state["checked_at"], reference=label, index_checked=index_at,
+                source=provider, index_source=index_source)
+    return item, days, navs, bars, actions, index, meta, warnings
+
+
+def analyze(engine, code):
+    item, days, navs, bars, actions, index, meta, warnings = load_series(engine, code)
+    etf = item["market"] == "场内 ETF"
     last = max(bars if etf else navs, default="")
     nav_day = max(navs, default="")
     if last != days[-1]:
@@ -242,9 +252,8 @@ def analyze(engine, code):
             result["premium"] = (result["close"] / result["nav"] - 1) * 100
         else:
             warnings.append("缺少最新同日收盘价和净值，折溢价待核实")
-    return dict(code=code, etf=etf, expected=days[-1], last=last, nav_day=nav_day, checked=checked,
-                nav_checked=state["checked_at"], reference=label, index_checked=index_at,
-                source=provider, index_source=index_source, warnings=warnings, **result)
+    return dict(code=code, etf=etf, expected=days[-1], last=last, nav_day=nav_day, warnings=warnings,
+                **meta, **result)
 
 
 def portfolio(engine, code):

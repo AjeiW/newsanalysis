@@ -6,8 +6,9 @@ from unittest.mock import patch
 import httpx
 import sqlalchemy as sa
 
+from .backtest import supported
 from .database import engine_for, fund_trade_rules
-from .fund_source import trade_terms
+from .fund_source import market, trade_terms
 from .funds import trade_snapshot
 from .trade import BEIJING, TradeInput, UNKNOWN, advance, evaluate, purchase_fee, tier
 
@@ -33,6 +34,24 @@ def otc(now=FRIDAY, side="buy", text=HTML, age=0, **values):
 
 
 class TradeTest(unittest.TestCase):
+    def test_hugangshen_directory_and_trading_calendar(self):
+        kind = "混合型-偏股"
+        self.assertFalse(market("沪港深ETF", "指数型-股票"))
+        self.assertFalse(market("沪港深混合LOF", kind))
+        for code, name, verified in [
+            ("026448", "大摩沪港深科技混合A", True), ("026449", "大摩沪港深科技混合C", True),
+            ("026448", "其他沪港深混合A", False), ("000001", "大摩沪港深科技混合A", False),
+            ("026449", "大摩沪港深科技混合一年持有C", False),
+        ]:
+            with self.subTest(code=code, name=name):
+                item = dict(code=code, name=name, kind=kind, market=market(name, kind))
+                self.assertEqual(item["market"], "场外基金")
+                self.assertEqual(supported(item), verified)
+                terms = trade_terms(code, HTML.replace("(000001)", f"({code})"))
+                order = TradeInput(channel="ttfund", side="buy", amount=100, used=0)
+                result = evaluate(item, order, FRIDAY, dict(terms=terms, checked=FRIDAY.timestamp()))
+                self.assertEqual("预计确认" in result["facts"], verified)
+
     def test_cutoff_weekend_holiday_and_unverified_calendar(self):
         detail = otc(amount=10000, used=0)
         self.assertEqual(detail["status"], "conditional")
@@ -94,6 +113,19 @@ class TradeTest(unittest.TestCase):
         self.assertEqual(order(FRIDAY.replace(hour=12), 100)["status"], "blocked")
         self.assertEqual(order(FRIDAY + timedelta(days=1), 100)["status"], "blocked")
         self.assertIn("盘后固定价格", order(FRIDAY.replace(hour=15, minute=8), 100)["facts"])
+
+    @patch("backend.funds.httpx.Client")
+    def test_cached_rules_must_still_be_valid_at_paper_order_time(self, client):
+        db = engine_for("sqlite://")
+        self.addCleanup(db.dispose)
+        get = client.return_value.__enter__.return_value.get
+        get.return_value.raise_for_status.return_value.text = HTML
+        now = FRIDAY.replace(hour=14, minute=38, second=0).timestamp()
+        with patch("backend.funds.time.time", return_value=now) as clock:
+            trade_snapshot(db, "000001")
+            clock.return_value += 300
+            trade_snapshot(db, "000001", valid_at=now + 17*60)
+            self.assertEqual(get.call_count, 2)
 
     @patch("backend.funds.httpx.Client")
     def test_snapshot_history_and_offline_degradation(self, client):

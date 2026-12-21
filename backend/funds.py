@@ -24,6 +24,16 @@ directory_lock = threading.Lock()
 sync_lock = threading.Lock()
 
 
+def reclassify_cached_funds(engine):
+    """Upgrade the cached directory without resetting the upstream refresh interval."""
+    with engine.begin() as conn:
+        rows = conn.execute(sa.select(funds.c.code, funds.c.name, funds.c.kind).where(
+            funds.c.market == "", funds.c.name.like("%沪港深%"), funds.c.kind.like("混合型%")))
+        codes = [r.code for r in rows if src.market(r.name, r.kind) == "场外基金"]
+        if codes:
+            conn.execute(funds.update().where(funds.c.code.in_(codes)).values(market="场外基金"))
+
+
 def ensure_directory(engine):
     now = int(time.time())
     with directory_lock:
@@ -124,13 +134,13 @@ def save_terms(conn, code, now, terms):
         insert_once(conn, fund_trade_rules, dict(code=code, fetched=now, checked=now, terms=terms))
 
 
-def trade_snapshot(engine, code):
+def trade_snapshot(engine, code, *, valid_at=None):
     """Reuse a recent detail fetch. Never use a stale snapshot to approve an order."""
     with sync_lock:
         now = int(time.time())
         with engine.connect() as conn:
             old = latest_terms(conn, code)
-            if old and 0 <= now - old["checked"] < 900:
+            if old and old["checked"] <= now and max(now, valid_at or now) - old["checked"] < 900:
                 return old
             states = {row["source"]: row for row in conn.execute(sa.select(source_state).where(
                 source_state.c.source.in_(("fund_rules", "fund_data")))).mappings()}

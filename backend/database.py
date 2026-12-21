@@ -27,6 +27,27 @@ fund_watch = sa.Table(
     sa.Column("email", sa.ForeignKey("users.email"), primary_key=True),
     sa.Column("code", sa.String(6), primary_key=True),
 )
+position_lots = sa.Table(
+    "position_lots", metadata,
+    sa.Column("email", sa.ForeignKey("users.email"), primary_key=True),
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("code", sa.String(6), nullable=False),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("payload", sa.JSON, nullable=False),
+)
+risk_plans = sa.Table(
+    "risk_plans", metadata,
+    sa.Column("email", sa.ForeignKey("users.email"), primary_key=True),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("payload", sa.JSON, nullable=False),
+)
+position_reviews = sa.Table(
+    "position_reviews", metadata,
+    sa.Column("email", sa.ForeignKey("users.email"), primary_key=True),
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("created", sa.BigInteger, nullable=False),
+    sa.Column("payload", sa.JSON, nullable=False),
+)
 fund_details = sa.Table(
     "fund_details", metadata,
     sa.Column("code", sa.String(6), primary_key=True),
@@ -49,6 +70,15 @@ fund_series = sa.Table(
     sa.Column("resource", sa.String(48), primary_key=True),
     sa.Column("fetched", sa.BigInteger, primary_key=True),
     sa.Column("checked", sa.BigInteger, nullable=False),
+    sa.Column("payload", sa.JSON, nullable=False),
+)
+fund_observations = sa.Table(
+    "fund_observations", metadata,
+    sa.Column("code", sa.String(6), primary_key=True),
+    sa.Column("day", sa.String(10), primary_key=True),
+    sa.Column("kind", sa.String(12), primary_key=True),
+    sa.Column("version", sa.String(24), primary_key=True),
+    sa.Column("recorded", sa.BigInteger, nullable=False),
     sa.Column("payload", sa.JSON, nullable=False),
 )
 fund_navs = sa.Table(

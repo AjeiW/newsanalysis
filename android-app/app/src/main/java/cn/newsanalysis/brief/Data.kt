@@ -94,7 +94,8 @@ private fun request(address: String, method: String, token: String, body: JSONOb
         connection.connectTimeout = 10000
         connection.readTimeout = when {
             model -> 60000
-            address.endsWith("/analysis") || address.endsWith("/portfolio") -> 30000
+            address.contains("/me/reviews/") || address.endsWith("/refresh") -> 45000
+            address.endsWith("/analysis") || address.endsWith("/portfolio") || address.endsWith("/backtest") -> 30000
             else -> 15000
         }
         connection.instanceFollowRedirects = false

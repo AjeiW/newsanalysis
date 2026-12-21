@@ -59,8 +59,13 @@ internal fun navRange(points: List<NavPoint>, months: Int): List<NavPoint> {
 @Composable
 fun FundScreen(state: BriefState, back: () -> Unit) {
     val fund = state.fund
+    var holdings by rememberSaveable { mutableStateOf(false) }
+    if (holdings) {
+        HoldingsScreen(state, fund) { holdings = false }
+        return
+    }
     if (fund != null) {
-        FundDetail(fund, state, back)
+        FundDetail(fund, state, back) { holdings = true }
         return
     }
     val focus = LocalFocusManager.current
@@ -79,9 +84,10 @@ fun FundScreen(state: BriefState, back: () -> Unit) {
                     keyboardActions = KeyboardActions(onSearch = { search() }))
                 Button(::search, enabled = !state.busy) { Text("搜索") }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(state.fundWatch, { state.searchFunds(true) }, { Text("我的自选") }, enabled = !state.busy)
                 FilterChip(!state.fundWatch, ::search, { Text("基金搜索") }, enabled = !state.busy)
+                FilterChip(false, { holdings = true }, { Text("我的持仓") }, enabled = !state.busy)
             }
             val result = state.fundResults
             if (result == null) {
@@ -176,7 +182,7 @@ internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit)
 }
 
 @Composable
-private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
+private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit, addLot: () -> Unit) {
     val code = item.getString("code")
     val profile = item.getJSONObject("profile")
     val points = remember(code, item.getJSONArray("navs")) { navPoints(item) }
@@ -185,6 +191,12 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
     var history by rememberSaveable(code) { mutableStateOf(false) }
     var trading by rememberSaveable(code) { mutableStateOf(false) }
     var analysis by rememberSaveable(code) { mutableStateOf(false) }
+    var replay by rememberSaveable(code) { mutableStateOf(false) }
+    if (replay) {
+        BackHandler { replay = false }
+        BacktestScreen(item, state) { replay = false }
+        return
+    }
     if (analysis) {
         BackHandler { analysis = false }
         MarketScreen(item, state) { analysis = false }
@@ -235,6 +247,12 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit) {
                 }
                 Button({ analysis = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
                     Text(if (item.getString("market") == "场内 ETF") "日线行情与风险分析" else "收益风险与季度持仓")
+                }
+                OutlinedButton({ replay = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("策略回测与模拟观察")
+                }
+                OutlinedButton(addLot, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
+                    Text("录入持仓批次")
                 }
             }
             if (last != null) item {

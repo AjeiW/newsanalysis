@@ -22,7 +22,7 @@ from .collector import BEIJING, backfill, collect, indexed_reports, make_digests
 from .database import (codes, devices, digests, documents, engine_for, insert_once, receipts,
                        report_meta, reports, sessions, source_runs, source_state, users)
 from .documents import DOCUMENT_SOURCES, describe, document_for, process_next
-from . import funds, market, trade
+from . import backtest, funds, holdings, market, reviews, trade
 from .news import CATEGORIES
 from .push import notify
 from .sources import SOURCES
@@ -110,13 +110,14 @@ async def schedule(engine):
 
 def create_app(engine=None, deliver=send_code, *, jobs=True):
     engine = engine if engine is not None else engine_for()
+    funds.reclassify_cached_funds(engine)
     backfill(engine)
     secret = os.getenv("OTP_SECRET", "").encode() or secrets.token_bytes(32)
 
     @asynccontextmanager
     async def lifespan(app):
         tasks = [asyncio.create_task(loop(engine)) for loop in
-                 (schedule, collect_loop, document_loop, funds.fund_loop)] if jobs else []
+                 (schedule, collect_loop, document_loop, funds.fund_loop, backtest.observe_loop)] if jobs else []
         try:
             yield
         finally:
@@ -200,6 +201,43 @@ def create_app(engine=None, deliver=send_code, *, jobs=True):
             conn.execute(digests.delete().where(digests.c.email == session["email"], digests.c.day == day))
         return body.model_dump()
 
+    @app.get(prefix + "/me/holdings")
+    def my_holdings(session=Depends(authenticate)):
+        return holdings.overview(engine, session["email"])
+
+    @app.put(prefix + "/me/holdings/{lot_id}")
+    def save_lot(lot_id: UUID, body: holdings.Lot, session=Depends(authenticate)):
+        return holdings.save(engine, session["email"], body, str(lot_id))
+
+    @app.delete(prefix + "/me/holdings/{lot_id}")
+    def delete_lot(lot_id: UUID, version: int = Query(ge=1, le=2147483647), session=Depends(authenticate)):
+        return holdings.remove(engine, session["email"], str(lot_id), version)
+
+    @app.put(prefix + "/me/risk-plan")
+    def save_plan(body: holdings.Plan, session=Depends(authenticate)):
+        return holdings.save(engine, session["email"], body)
+
+    @app.post(prefix + "/me/holdings/{code}/refresh")
+    def refresh_position(code: str, session=Depends(authenticate)):
+        reviews.refresh(engine, session["email"], code)
+        return {"ok": True}
+
+    @app.post(prefix + "/me/reviews/{code}")
+    def review_position(code: str, session=Depends(authenticate)):
+        return reviews.create(engine, session["email"], code)
+
+    @app.get(prefix + "/me/reviews")
+    def review_history(session=Depends(authenticate)):
+        return reviews.history(engine, session["email"])
+
+    @app.get(prefix + "/me/reviews/{review_id}")
+    def review_detail(review_id: UUID, session=Depends(authenticate)):
+        return reviews.past(engine, session["email"], str(review_id))
+
+    @app.delete(prefix + "/me/reviews/{review_id}")
+    def delete_review(review_id: UUID, session=Depends(authenticate)):
+        return reviews.past(engine, session["email"], str(review_id), remove=True)
+
     @app.get(prefix + "/funds")
     def fund_search(q: str = Query("", max_length=64), watch: bool = False, session=Depends(authenticate)):
         return funds.search(engine, session["email"], q, watch)
@@ -215,6 +253,10 @@ def create_app(engine=None, deliver=send_code, *, jobs=True):
     @app.get(prefix + "/funds/{code}/portfolio")
     def fund_portfolio(code: str, session=Depends(authenticate)):
         return market.portfolio(engine, code)
+
+    @app.get(prefix + "/funds/{code}/backtest")
+    def fund_backtest(code: str, session=Depends(authenticate)):
+        return backtest.report(engine, code)
 
     @app.post(prefix + "/funds/{code}/trade-check")
     def check_trade(code: str, body: trade.TradeInput, session=Depends(authenticate)):
