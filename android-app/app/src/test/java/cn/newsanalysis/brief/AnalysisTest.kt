@@ -8,6 +8,23 @@ import org.junit.Test
 
 class AnalysisTest {
     @Test
+    fun modelListUsesOnlyBaseAndKeyAndKeepsProviderIds() {
+        val model = Model("https://example.org/compatible/v1/", "", "test-key")
+        assertFalse(model.valid())
+        assertTrue(model.canListModels())
+        val result = model.listModels { url, key ->
+            assertEquals("https://example.org/compatible/v1/models", url)
+            assertEquals("test-key", key)
+            JSONObject("""{"data":[{"id":"z-1"},{"id":"a/b"},{"id":"z-1"},null,{"id":42},{"id":" "}]}""")
+        }
+        assertEquals(listOf("a/b", "z-1"), result)
+        assertTrue(model.listModels { _, _ -> JSONObject("""{"data":[]}""") }.isEmpty())
+        assertTrue(runCatching { model.listModels { _, _ -> JSONObject() } }.exceptionOrNull() is RequestError)
+        assertFalse(model.copy(key = "").canListModels())
+        assertFalse(model.copy(base = "http://example.org").canListModels())
+    }
+
+    @Test
     fun onlyOriginalIssuerAttachmentsCanBeRendered() {
         val url = "https://static.cninfo.com.cn/finalpage/2026-12-18/1225732746.PDF"
         val checksum = "b".repeat(64)

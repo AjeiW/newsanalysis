@@ -19,7 +19,7 @@ private fun JSONObject.texts(key: String): List<String> {
 }
 
 @Composable
-internal fun ReviewScreen(review: JSONObject, history: Boolean, delete: () -> Unit) {
+internal fun ReviewScreen(review: JSONObject, history: Boolean, state: BriefState, delete: () -> Unit) {
     val book = review.getJSONObject("book")
     val code = review.getString("code")
     val pos = book.rows("positions").first { it.getString("code") == code }
@@ -46,6 +46,11 @@ internal fun ReviewScreen(review: JSONObject, history: Boolean, delete: () -> Un
                 review.rows("checks").flatMap { it.texts("reasons") }.distinct().forEach { Hint(it) }
                 Hint("仅核对各批次退出条件，最晚至 " + review.stamp("expires") +
                     "。持仓、计划、行情或渠道变化即失效。此处不下单。")
+            }
+        }
+        item {
+            ExplainButton(state, "风险与缺口", allowPersonal = true) { personal, _ ->
+                reviewEvidence(review, personal)
             }
         }
         item {

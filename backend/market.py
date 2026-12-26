@@ -31,7 +31,7 @@ CLOSED_2025.update((10, d) for d in range(1, 9))
 
 def sessions(now):
     current = now.date()
-    if current.year not in (2025, 2026):
+    if current.year != 2025 and current.year not in trade.HOLIDAYS:
         return []
     if (now.hour, now.minute) < (15, 10):
         current -= timedelta(days=1)

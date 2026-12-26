@@ -16,6 +16,11 @@ from .sources import BEIJING
 CLOSED = {(1, 1), (1, 2), (4, 6), (5, 1), (5, 4), (5, 5), (6, 19), (9, 25)}
 CLOSED.update((2, d) for d in range(15, 24))
 CLOSED.update((10, d) for d in range(1, 8))
+# SSE 2026-4229 and SZSE 2026-492. Weekends are handled separately.
+CLOSED_2027 = {(1, 1), (4, 5), (5, 3), (5, 4), (5, 5), (6, 9), (9, 15)}
+CLOSED_2027.update((2, d) for d in range(5, 14))
+CLOSED_2027.update((10, d) for d in range(1, 8))
+HOLIDAYS = {2026: CLOSED, 2027: CLOSED_2027}
 UNKNOWN = "待核实"
 CENT = Decimal("0.01")
 
@@ -35,9 +40,9 @@ class TradeInput(BaseModel):
 
 
 def trading_day(day):
-    if day.year != 2026:
+    if day.year not in HOLIDAYS:
         return None
-    return day.weekday() < 5 and (day.month, day.day) not in CLOSED
+    return day.weekday() < 5 and (day.month, day.day) not in HOLIDAYS[day.year]
 
 
 def advance(day, count):

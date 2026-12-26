@@ -6,6 +6,7 @@ import os
 import secrets
 import smtplib
 import ssl
+import sys
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -15,6 +16,7 @@ from uuid import UUID
 import httpx
 import sqlalchemy as sa
 from fastapi import Depends, FastAPI, HTTPException, Query
+from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
 
@@ -64,7 +66,9 @@ class Preferences(BaseModel):
 
 def send_code(email, code):
     if os.getenv("BRIEF_DEV") == "1":
-        logger.warning("Local login %s  %s", email, code)
+        if not sys.stdout or not sys.stdout.isatty():
+            raise OSError("开发验证码需要交互式控制台")
+        print(f"本机开发验证码  {email}  {code}", flush=True)
         return
     message = EmailMessage()
     message["From"] = os.environ["SMTP_USER"]
@@ -108,7 +112,8 @@ async def schedule(engine):
         await asyncio.sleep(60)
 
 
-def create_app(engine=None, deliver=send_code, *, jobs=True):
+def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
+    owns_engine = engine is None
     engine = engine if engine is not None else engine_for()
     funds.reclassify_cached_funds(engine)
     backfill(engine)
@@ -118,15 +123,32 @@ def create_app(engine=None, deliver=send_code, *, jobs=True):
     async def lifespan(app):
         tasks = [asyncio.create_task(loop(engine)) for loop in
                  (schedule, collect_loop, document_loop, funds.fund_loop, backtest.observe_loop)] if jobs else []
+        app.state.workers = tasks
         try:
             yield
         finally:
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            if owns_engine:
+                engine.dispose()
 
-    app = FastAPI(title="财报速递", lifespan=lifespan)
+    app = FastAPI(title="财报速递", version="0.7.0", lifespan=lifespan,
+                  openapi_url="/openapi.json" if docs else None)
+    app.state.workers = []
     prefix = "/api/v1"
+
+    @app.get(prefix + "/health")
+    def health():
+        workers = app.state.workers
+        ready = (not jobs or bool(workers)) and not any(task.done() for task in workers)
+        try:
+            with engine.connect() as conn:
+                conn.execute(sa.select(users.c.email).limit(0))
+        except sa.exc.SQLAlchemyError:
+            ready = False
+        return JSONResponse({"service": "brief", "api": 1, "status": "ok" if ready else "unavailable"},
+                            status_code=200 if ready else 503, headers={"Cache-Control": "no-store"})
 
     def authenticate(auth: HTTPAuthorizationCredentials = Depends(HTTPBearer(auto_error=False))):
         if auth:

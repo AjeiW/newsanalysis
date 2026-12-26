@@ -9,6 +9,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -21,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -59,15 +63,25 @@ internal fun navRange(points: List<NavPoint>, months: Int): List<NavPoint> {
 @Composable
 fun FundScreen(state: BriefState, back: () -> Unit) {
     val fund = state.fund
-    var holdings by rememberSaveable { mutableStateOf(false) }
-    if (holdings) {
-        HoldingsScreen(state, fund) { holdings = false }
+    var holdings by rememberSaveable { mutableStateOf<String?>(null) }
+    if (holdings != null) {
+        HoldingsScreen(state, fund.takeIf { holdings == "add" }) { holdings = null }
         return
     }
-    if (fund != null) {
-        FundDetail(fund, state, back) { holdings = true }
-        return
+    ListAndDetail(fund != null, {
+        FundList(state, {
+            if (fund != null) state.leaveFund()
+            back()
+        }) { holdings = "book" }
+    }) {
+        if (fund != null) key(fund.getString("code")) {
+            FundDetail(fund, state, back) { holdings = "add" }
+        }
     }
+}
+
+@Composable
+private fun FundList(state: BriefState, back: () -> Unit, holdings: () -> Unit) {
     val focus = LocalFocusManager.current
     fun search() {
         focus.clearFocus()
@@ -87,11 +101,12 @@ fun FundScreen(state: BriefState, back: () -> Unit) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 FilterChip(state.fundWatch, { state.searchFunds(true) }, { Text("我的自选") }, enabled = !state.busy)
                 FilterChip(!state.fundWatch, ::search, { Text("基金搜索") }, enabled = !state.busy)
-                FilterChip(false, { holdings = true }, { Text("我的持仓") }, enabled = !state.busy)
+                FilterChip(false, holdings, { Text("我的持仓") }, enabled = !state.busy)
             }
             val result = state.fundResults
             if (result == null) {
-                Text(if (state.busy) "正在读取基金目录…" else "未取得目录，请重新搜索。", color = subtle)
+                Text(if (state.busy) "正在读取基金目录…" else "未取得基金目录。", color = subtle)
+                if (!state.busy) TextButton({ state.searchFunds(state.fundWatch) }) { Text("重新加载") }
                 return@Column
             }
             val rows = result.getJSONArray("items")
@@ -103,12 +118,16 @@ fun FundScreen(state: BriefState, back: () -> Unit) {
                     modifier = Modifier.padding(top = 8.dp))
             }
             key(result) {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 22.dp)) {
+                LazyVerticalGrid(columns = GridCells.Adaptive(360.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = PaddingValues(bottom = 22.dp)) {
                     items(rows.length()) { index ->
                         val item = rows.getJSONObject(index)
                         val market = item.optString("market")
                         val code = item.getString("code")
-                        Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                        val selected = state.fund?.optString("code") == code
+                        Surface(shape = RoundedCornerShape(16.dp), color = if (selected)
+                            MaterialTheme.colorScheme.secondaryContainer else Color.White, modifier = Modifier.fillMaxWidth()
                             .clickable(enabled = !state.busy && market.isNotBlank()) { state.openFund(code) }) {
                             Column(Modifier.padding(16.dp)) {
                                 Text(item.getString("name"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
@@ -120,7 +139,9 @@ fun FundScreen(state: BriefState, back: () -> Unit) {
                             }
                         }
                     }
-                    if (result.optBoolean("more")) item { Text("已显示前 50 条，请输入更具体的名称或代码。", color = subtle) }
+                    if (result.optBoolean("more")) item(span = { GridItemSpan(maxLineSpan) }) {
+                        Text("已显示前 50 条，请输入更具体的名称或代码。", color = subtle)
+                    }
                 }
             }
         }
@@ -241,18 +262,25 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit, ad
                 Text(item.getString("name"), fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 Text("$code  ·  " + item.getString("market") + "  ·  " + item.getString("kind"), color = subtle)
                 if (item.optString("warning").isNotBlank()) Text(item.getString("warning"), color = warning)
-                FilledTonalButton({ trading = true }, enabled = !state.busy,
-                    modifier = Modifier.padding(top = 12.dp).fillMaxWidth()) {
-                    Text(if (item.getString("market") == "场内 ETF") "场内交易规则与佣金试算" else "申赎规则与费用试算")
-                }
-                Button({ analysis = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (item.getString("market") == "场内 ETF") "日线行情与风险分析" else "收益风险与季度持仓")
-                }
-                OutlinedButton({ replay = true }, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                    Text("策略回测与模拟观察")
-                }
-                OutlinedButton(addLot, enabled = !state.busy, modifier = Modifier.fillMaxWidth()) {
-                    Text("录入持仓批次")
+                BoxWithConstraints(Modifier.padding(top = 12.dp).fillMaxWidth()) {
+                    val paired = maxWidth >= (480 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                    val etf = item.getString("market") == "场内 ETF"
+                    Column {
+                        ActionPair(paired, { width ->
+                            FilledTonalButton({ trading = true }, width, enabled = !state.busy) {
+                                Text(if (etf) "场内交易规则与佣金试算" else "申赎规则与费用试算")
+                            }
+                        }) { width ->
+                            Button({ analysis = true }, width, enabled = !state.busy) {
+                                Text(if (etf) "日线行情与风险分析" else "收益风险与季度持仓")
+                            }
+                        }
+                        ActionPair(paired, { width ->
+                            OutlinedButton({ replay = true }, width, enabled = !state.busy) { Text("策略回测与模拟观察") }
+                        }) { width ->
+                            OutlinedButton(addLot, width, enabled = !state.busy) { Text("录入持仓批次") }
+                        }
+                    }
                 }
             }
             if (last != null) item {

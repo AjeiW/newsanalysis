@@ -18,7 +18,8 @@ class MarketTest(unittest.TestCase):
         self.assertEqual((len(DAYS), DAYS[0], DAYS[-1]), (241, "2025-12-22", "2026-12-18"))
         self.assertEqual(market.sessions(NOW.replace(day=18, hour=15))[-1], "2026-12-17")
         self.assertEqual(market.sessions(NOW.replace(month=10, day=8))[-1], "2026-09-30")
-        self.assertFalse(market.sessions(NOW.replace(year=2027)))
+        self.assertEqual(market.sessions(NOW.replace(year=2027, month=1, day=4))[-1], "2026-12-31")
+        self.assertFalse(market.sessions(NOW.replace(year=2028)))
 
     def test_reinvestment_and_split(self):
         text = """<title>基金(000001)基金分红送配</title>

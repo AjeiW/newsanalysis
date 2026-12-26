@@ -5,11 +5,13 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -91,11 +93,15 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
         val review = report
         val data = book
         when {
-            editor != null -> HoldingEditor(editor, plan, state.busy) { body ->
-                val path = if (plan) "risk-plan" else "holdings/" + editor.getString("id")
-                state.personal(path, "PUT", body) { reset() }
+            editor != null -> ReadingColumn {
+                HoldingEditor(editor, plan, state.busy) { body ->
+                    val path = if (plan) "risk-plan" else "holdings/" + editor.getString("id")
+                    state.personal(path, "PUT", body) { reset() }
+                }
             }
-            review != null -> ReviewScreen(review, history) { removal = "reviews/" + review.getString("id") }
+            review != null -> ReadingColumn {
+                ReviewScreen(review, history, state) { removal = "reviews/" + review.getString("id") }
+            }
             data == null -> if (!state.busy) Text("未读取到数据，请刷新。", Modifier.padding(16.dp))
             history -> LazyColumn(contentPadding = PaddingValues(16.dp)) {
                 item { Hint("最近 20 份评估，按当时输入留存。删除持仓不会删除历史快照。") }
@@ -108,8 +114,10 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                     }
                 }
             }
-            else -> LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                item {
+            else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                val split = splitWindow(maxWidth.value.toInt(), LocalDensity.current.fontScale)
+                @Composable
+                fun summary() {
                     Section("基金组合 · " + data.optString("expected").ifBlank { "日历待核实" }) {
                         FundLine("含费总成本", data.getString("cost") + " 元")
                         if (data.getBoolean("complete")) {
@@ -136,13 +144,25 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                         Hint("从基金详情录入新基金。评估会保存当时的持仓与设置，仅供本账号复查。")
                     }
                 }
-                for (pos in data.rows("positions")) item(key = pos.getString("code")) {
-                    val code = pos.getString("code")
-                    PositionCard(pos, !state.busy,
-                        edit = { plan = false; draft = it },
-                        delete = { removal = "holdings/" + it.getString("id") + "?version=" + it.getInt("version") },
-                        update = { state.personal("holdings/$code/refresh", "POST") { reset() } },
-                        assess = { state.personal("reviews/$code", "POST") { report = it } })
+                Row {
+                    if (split) Column(Modifier.fillMaxWidth(.4f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                        summary()
+                    }
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (!split) item { summary() }
+                        if (data.rows("positions").isEmpty()) item {
+                            Hint("暂无持仓。在基金详情选择「录入持仓批次」即可添加。")
+                        }
+                        for (pos in data.rows("positions")) item(key = pos.getString("code")) {
+                            val code = pos.getString("code")
+                            PositionCard(pos, !state.busy,
+                                edit = { plan = false; draft = it },
+                                delete = { removal = "holdings/" + it.getString("id") + "?version=" + it.getInt("version") },
+                                update = { state.personal("holdings/$code/refresh", "POST") { reset() } },
+                                assess = { state.personal("reviews/$code", "POST") { report = it } })
+                        }
+                    }
                 }
             }
         }

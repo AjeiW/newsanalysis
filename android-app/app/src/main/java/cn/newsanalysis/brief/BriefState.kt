@@ -2,6 +2,7 @@ package cn.newsanalysis.brief
 
 import android.app.Application
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -50,6 +51,16 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     private var pendingId: String? = null
     var ready by mutableStateOf(false)
         private set
+    internal var service by mutableStateOf<ServiceStatus?>(null)
+        private set
+    var feedIssue by mutableStateOf<String?>(null)
+        private set
+    var feedUpdated by mutableLongStateOf(0L)
+        private set
+    var resendAfter by mutableLongStateOf(0L)
+        private set
+    var sentTo by mutableStateOf("")
+        private set
 
     init {
         if (session != null) refresh()
@@ -82,10 +93,24 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    fun checkService() = action {
+        service = null
+        service = try {
+            withContext(Dispatchers.IO) { serviceStatus(api("/health")) }
+        } catch (e: IOException) {
+            ServiceStatus(false, connectionHint(e, backendUrl.startsWith("http://")))
+        } catch (_: org.json.JSONException) {
+            ServiceStatus(false, "服务返回格式异常，请核对后端地址。")
+        }
+    }
+
     fun requestCode(email: String) = action {
+        if (!validEmail(email)) return@action
         withContext(Dispatchers.IO) {
             api("/auth/code", method = "POST", data = JSONObject().put("email", email.trim()))
         }
+        sentTo = email.trim().lowercase()
+        resendAfter = android.os.SystemClock.elapsedRealtime() + 60000
         message = "验证码已发送，5 分钟内有效"
     }
 
@@ -106,6 +131,9 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         items = emptyList()
         article = null
         cursor = ""
+        feedIssue = null
+        feedUpdated = 0
+        service = null
         model = Model()
         analysis = null
         sources = emptyList()
@@ -128,15 +156,22 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { api("/auth/session", current, "DELETE") }
     }
 
-    private suspend fun load() {
+    private suspend fun load(more: Boolean = false) {
         val current = session ?: return
-        if (!ready) {
-            prefs = withContext(Dispatchers.IO) { api("/me/preferences", current).prefs() }
-            model = vault.model(current.email)
-            DigestJob.schedule(getApplication(), prefs.enabled)
-            ready = true
+        try {
+            if (!ready) {
+                prefs = withContext(Dispatchers.IO) { api("/me/preferences", current).prefs() }
+                model = vault.model(current.email)
+                DigestJob.schedule(getApplication(), prefs.enabled)
+                ready = true
+            }
+            fetchPage(more)
+        } catch (e: IOException) {
+            if (e is RequestError && e.status == 401) throw e
+            feedIssue = connectionHint(e, backendUrl.startsWith("http://"))
+        } catch (_: org.json.JSONException) {
+            feedIssue = "资讯数据格式异常，请检查服务版本。"
         }
-        fetchPage(false)
     }
 
     private suspend fun fetchPage(more: Boolean) {
@@ -146,15 +181,20 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         val rows = page.getJSONArray("items")
         val fresh = List(rows.length()) { rows.getJSONObject(it) }
         if (category.isNotEmpty() && fresh.any { it.optString("category") != category }) {
-            message = "当前资讯服务未支持分类，请先更新后端"
+            feedIssue = "当前资讯服务未支持分类，请先更新后端"
             return
         }
-        items = if (more) items + fresh else fresh
-        cursor = page.getString("cursor")
+        val next = page.getString("cursor")
+        items = if (more) (items + fresh).distinctBy { it.getString("id") } else fresh
+        cursor = next
+        if (!more) feedUpdated = System.currentTimeMillis() / 1000
+        feedIssue = null
     }
 
     fun refresh() = action { load() }
     fun searchFunds(watchOnly: Boolean) = action {
+        article = null
+        fund = null
         fundPage = true
         fundWatch = watchOnly
         fundResults = null
@@ -171,7 +211,12 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     fun personal(path: String, method: String = "GET", body: JSONObject? = null,
                  done: (JSONObject) -> Unit) = action {
         val owner = session ?: return@action
-        val result = withContext(Dispatchers.IO) { api("/me/$path", owner, method, body) }
+        val result = withContext(Dispatchers.IO) {
+            val response = api("/me/$path", owner, method, body)
+            if (method == "DELETE" && path.startsWith("reviews/"))
+                vault.clearReviewCache(owner.email, path.substringAfter('/'))
+            response
+        }
         if (session === owner && fundPage) done(result)
     }
 
@@ -216,11 +261,14 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     fun leaveFund() {
         if (fund != null) fund = null else fundPage = false
     }
-    fun next() = action { fetchPage(true) }
+    fun next() = action { load(more = true) }
     fun filter(selected: Boolean, section: String) = action {
         if (watch != selected || category != section) {
+            article = null
             items = emptyList()
             cursor = ""
+            feedUpdated = 0
+            feedIssue = null
             watch = selected
             category = section
         }
@@ -233,7 +281,8 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         settings = false
         items = emptyList()
         cursor = ""
-        fetchPage(false)
+        feedUpdated = 0
+        load()
         message = "自选与提醒已保存"
     }
 
@@ -299,6 +348,28 @@ class BriefState(app: Application) : AndroidViewModel(app) {
                 showArticle(fresh)
                 return
             }
+        }
+    }
+
+    suspend fun cachedExplanation(id: String) = withContext(Dispatchers.IO) { vault.analysis(id) }
+
+    internal fun explainEvidence(evidence: Evidence, question: String, done: (String?, String?) -> Unit) = action {
+        val owner = session ?: return@action
+        val config = model
+        try {
+            val answer = withContext(Dispatchers.IO) {
+                val id = evidence.cacheKey(owner.email, config, question)
+                vault.analysis(id) ?: evidence.explain(config, question).also { vault.cache(id, it) }
+            }
+            if (session === owner && model == config) done(answer, null)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RequestError) {
+            done(null, e.message)
+        } catch (_: IOException) {
+            done(null, "连接或本机缓存失败，请先核对服务和用量。不会自动重试。")
+        } catch (_: Exception) {
+            done(null, "返回格式或引用未通过校验，未采用解读。服务商可能已计费。")
         }
     }
 

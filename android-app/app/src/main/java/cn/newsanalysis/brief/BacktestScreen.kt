@@ -80,6 +80,11 @@ internal fun BacktestScreen(fund: JSONObject, state: BriefState, back: () -> Uni
                     }
                     if (runs.isNotEmpty()) Hint("按时间先后分为 60% / 20% / 20%，各段独立从空仓开始。")
                 }
+                item {
+                    ExplainButton(state, if (observed) "逐日观察" else run?.optString("name") ?: "历史情景") { _, _ ->
+                        backtestEvidence(data, run, observed)
+                    }
+                }
                 if (run != null) {
                     val results = run.rows("results")
                     item {

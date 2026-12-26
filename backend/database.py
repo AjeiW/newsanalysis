@@ -196,7 +196,7 @@ devices = sa.Table(
 def engine_for(url=None):
     local = Path(__file__).with_name("brief.sqlite3").as_posix()
     engine = sa.create_engine(url or os.getenv("DATABASE_URL", f"sqlite:///{local}"),
-                              pool_pre_ping=True)
+                              pool_pre_ping=True, hide_parameters=True)
     metadata.create_all(engine)
     if "parser_version" not in {c["name"] for c in sa.inspect(engine).get_columns("documents")}:
         with engine.begin() as conn:

@@ -59,11 +59,19 @@
 - 明确展示模型输入范围、缺页、OCR 或截断情况，沿用请求失败提示和缓存机制，避免重复消耗用户额度。真实付费模型联调按用户的明确授权执行。
 - API Key、邮箱密码、FCM 凭据、签名密钥、会话及验证码等敏感数据不得提交到仓库或输出到普通日志。开发验证码仅供本机调试。
 
+## 后端环境与真机更新
+
+- 财报速递已部署到服务器。日常开发、调试 APK 更新和 USB 真机安装默认使用仓库根目录下 `.runtime/api-base.txt` 中的服务器地址（单行 HTTPS 地址，包含部署路径）。该文件已被 Git 忽略。用户变更部署地址后，更新本地配置即可。配置缺失时向用户确认实际地址。客户端会追加 `/api/v1`。
+- 具体部署参数、服务器内部路径、服务名称、备份计划和运行状态记录保存在 Git 忽略的本地文档 `.runtime/服务器运维记录.md`。公开项目文档保留通用部署说明及验收结论。
+- 接入 USB 设备仅表示可以安装和验证。日常更新不得自动启动本机 Uvicorn、设置 `BRIEF_DEV`、配置 ADB reverse 或停止已有服务。服务器不可用时报告故障，禁止自行切回本机。
+- Gradle 省略 `-PapiBase` 时会使用模拟器地址。构建真机 APK 时必须显式传入服务器地址，安装前核对 APK 内实际打包的地址，并请求 `$apiBase/api/v1/health` 确认返回财报速递服务的正常状态。地址不符或无法确认时保留手机上的现有版本。
+- 每次更新调试 APK 后，用 `adb devices -l` 核对目标 USB 真机，执行 `adb -s <设备序列号> install -r <APK路径>` 覆盖安装。安装失败时保留应用和数据，不自动卸载或清空数据。安装后比对设备上的 base.apk 与本次 APK 的 SHA-256，报告安装和验证结果。没有可用设备时注明待安装。
+
 ## 本地运行与测试
 
 日常开发数据库为 `backend/brief.sqlite3`，由 `DATABASE_URL` 切换。测试使用临时 SQLite 文件、内存数据库，或在 `.runtime/` 下新建明确命名的隔离测试库。既有 `.runtime/phase1-*.db` 和 `.runtime/evening-acceptance.db` 是历史联调与验收样本。保护这些数据库及用户数据，迁移前核对目标库并按需备份。
 
-Windows 上从仓库根目录启动本地后端（已存在 `.runtime/python` 时）。
+仅在用户明确要求本地联调或隔离测试确需服务时启动本地后端。以下是 Windows 本地联调命令，从仓库根目录执行，要求已有 `.runtime/python`。隔离测试须另行指定测试数据库。
 
 ```powershell
 $env:PYTHONPATH = "$PWD\.runtime\python"
@@ -82,19 +90,19 @@ python -m unittest discover -v -s backend -t .
 Android 使用 JDK 17、SDK 35 与项目中的 Gradle Wrapper。从项目根目录执行。
 
 ```powershell
+$apiBase = (Get-Content -LiteralPath .runtime/api-base.txt -Raw -ErrorAction Stop).Trim()
+if ($apiBase -notmatch '^https://') { throw '请检查 .runtime/api-base.txt 中的服务器地址' }
 Set-Location android-app
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
+.\gradlew.bat "-PapiBase=$apiBase" :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
 - 调试 APK 为 `android-app/app/build/outputs/apk/debug/app-debug.apk`。
-- 每当调试APK更新后安装到USB真机。
-- 模拟器默认使用 `10.0.2.2:8787`，USB 真机采用 `127.0.0.1:8787` 配合 ADB reverse。具体操作见 [手机测试指南](docs/android/手机测试指南.md)。
-- 后端接口文档在本地服务的 `/docs`，正式部署地址可通过 Android 构建参数 `-PapiBase=https://实际服务域名` 设置。
+- 仅在明确进行本地联调时，模拟器使用 `http://10.0.2.2:8787`，USB 真机使用 `http://127.0.0.1:8787` 配合 ADB reverse。本地接口文档位于 `/docs`，具体操作见 [手机测试指南](docs/android/手机测试指南.md)。
 - 按改动影响选择测试范围。数据源和模型测试优先使用隔离样本和模拟响应，真实网络和设备联调用于验证集成效果。测试时明确区分本地 SQLite、PostgreSQL、模拟器、真机、模拟推送及真实 FCM 等环境。
 - 不把依赖缓存、测试数据库、构建产物、临时日志及本地配置提交到版本控制。
 
 ## 开发进度与交付
 
-- 新阶段完成后更新 [路线文件](docs/android/改造方案.md) 对应事项和验收记录，包括实现内容、测试结果、实际样本、限制及下一步。
+- 新阶段完成后更新 [路线文件](docs/android/改造方案.md) 和`readme.md`对应事项和验收记录，包括实现内容、测试结果、实际样本、限制及下一步。
 - 分别说明代码已实现、自动测试通过、真实来源或设备联调通过及正式部署状态。仅在取得对应验证结果后标记完成。
 - 交付时说明影响范围、验证结论和未验证项。涉及 APK 时提供实际生成的 APK 路径及适用后端版本。

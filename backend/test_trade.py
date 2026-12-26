@@ -63,7 +63,9 @@ class TradeTest(unittest.TestCase):
         self.assertIn("2026-12-23", late["facts"]["预计确认"])
         self.assertEqual(str(advance(FRIDAY.replace(month=9, day=30).date(), 1)), "2026-10-08")
         self.assertEqual(str(advance(FRIDAY.replace(month=2, day=13).date(), 1)), "2026-02-24")
-        future = otc(now=FRIDAY.replace(year=2027), amount=10, used=0)
+        self.assertEqual(str(advance(FRIDAY.replace(day=31).date(), 1)), "2027-01-04")
+        self.assertEqual(str(advance(datetime(2027, 2, 4).date(), 1)), "2027-02-15")
+        future = otc(now=FRIDAY.replace(year=2028), amount=10, used=0)
         self.assertNotIn("预计确认", future["facts"])
         self.assertEqual(future["status"], "unknown")
 

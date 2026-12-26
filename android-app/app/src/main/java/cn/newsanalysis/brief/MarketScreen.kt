@@ -86,6 +86,11 @@ internal fun MarketScreen(item: JSONObject, state: BriefState, back: () -> Unit)
                     val warnings = data.getJSONArray("warnings")
                     for (i in 0 until warnings.length()) Hint(warnings.getString(i), Color(0xff934219))
                 }
+                item {
+                    ExplainButton(state, if (portfolio) "季度披露" else "收益风险") { _, _ ->
+                        marketEvidence(data, portfolio)
+                    }
+                }
                 if (portfolio) {
                     item { Disclosures(data) }
                 } else {

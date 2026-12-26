@@ -8,7 +8,7 @@ plugins {
 if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
 
 val apiBase = providers.gradleProperty("apiBase").orElse("http://10.0.2.2:8787").get().trimEnd('/')
-require(apiBase.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?|http://(10\\.0\\.2\\.2|127\\.0\\.0\\.1):[0-9]+")))
+require(apiBase.matches(Regex("https://[a-zA-Z0-9.-]+(:[0-9]+)?(/brief)?|http://(10\\.0\\.2\\.2|127\\.0\\.0\\.1):[0-9]+")))
 
 android {
     namespace = "cn.newsanalysis.brief"
@@ -17,8 +17,8 @@ android {
         applicationId = "cn.newsanalysis.brief"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0-dev"
+        versionCode = 7
+        versionName = "0.7.0-dev"
         buildConfigField("String", "API_BASE", "\"$apiBase\"")
     }
     buildFeatures {

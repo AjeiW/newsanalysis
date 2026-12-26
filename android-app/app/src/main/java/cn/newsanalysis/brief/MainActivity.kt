@@ -13,12 +13,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -37,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneOffset
@@ -61,6 +63,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
         if (savedInstanceState == null) intent.getStringExtra("report")?.let(state::fromNotification)
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = pine, background = paper,
@@ -98,10 +104,12 @@ private fun BriefApp(state: BriefState) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 state.session == null -> Login(state)
-                state.settings -> Settings(state, ::back)
-                article != null -> Detail(state, article, ::back)
+                state.settings -> ReadingColumn { Settings(state, ::back) }
+                article != null && state.fundPage -> ReadingColumn { Detail(state, article, ::back) }
                 state.fundPage -> FundScreen(state, ::back)
-                else -> Feed(state)
+                else -> ListAndDetail(article != null, { Feed(state) }) {
+                    if (article != null) key(article.getString("id")) { Detail(state, article, ::back) }
+                }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         }
@@ -109,48 +117,12 @@ private fun BriefApp(state: BriefState) {
 }
 
 @Composable
-private fun Field(label: String, value: String, secret: Boolean = false, change: (String) -> Unit) {
+internal fun Field(label: String, value: String, secret: Boolean = false, change: (String) -> Unit) {
     OutlinedTextField(value, change, singleLine = true, label = { Text(label) },
         modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
 
-@Composable
-private fun Login(state: BriefState) {
-    var email by rememberSaveable { mutableStateOf("") }
-    var code by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Spacer(Modifier.height(32.dp))
-        Surface(color = pine, shape = RoundedCornerShape(26.dp)) {
-            Column(Modifier.fillMaxWidth().padding(26.dp)) {
-                Icon(Icons.Default.DateRange, null, tint = mint, modifier = Modifier.size(32.dp))
-                Spacer(Modifier.height(30.dp))
-                Text("财报速递", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                Spacer(Modifier.height(8.dp))
-                Text("关注公司动态，按需解读财报", color = mint)
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("邮箱登录", fontSize = 22.sp, fontWeight = FontWeight.Bold)
-        Field("邮箱地址", email) { email = it }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { Field("6 位验证码", code) { code = it.filter(Char::isDigit).take(6) } }
-            TextButton({ state.requestCode(email) }, enabled = !state.busy && email.contains('@')) {
-                Text("获取验证码")
-            }
-        }
-        Button({ state.login(email, code) }, Modifier.fillMaxWidth().height(52.dp),
-            enabled = !state.busy && code.length == 6 && email.contains('@')) {
-            Text("登录", fontSize = 17.sp)
-        }
-        Text("首次验证成功后自动创建账号", color = muted, fontSize = 13.sp)
-        if (BuildConfig.DEBUG && BuildConfig.API_BASE.startsWith("http://")) {
-            Text("本地调试版 · 请先在电脑上启动资讯服务。开发模式的验证码显示在服务终端。",
-                color = muted, fontSize = 13.sp)
-        }
-    }
-}
 
 @Composable
 private fun Feed(state: BriefState) {
@@ -182,7 +154,18 @@ private fun Feed(state: BriefState) {
                 }
             }
         }
-        if (!state.busy && state.items.isEmpty()) {
+        val issue = state.feedIssue
+        if (issue != null) {
+            Surface(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp), color = Color(0xffffedd9)) {
+                Column(Modifier.padding(14.dp)) {
+                    Text(issue, color = Color(0xff743815))
+                    if (state.items.isNotEmpty()) Hint("下方为上次加载的内容 · " +
+                        Instant.ofEpochSecond(state.feedUpdated).label("MM-dd HH:mm"))
+                    TextButton(state::refresh, enabled = !state.busy) { Text("重新加载") }
+                }
+            }
+        } else if (!state.busy && state.items.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(when {
                     !state.ready -> "暂时无法连接资讯服务"
@@ -193,10 +176,14 @@ private fun Feed(state: BriefState) {
             }
         }
         key(state.watch, state.category) {
-            LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+            LazyVerticalGrid(columns = GridCells.Adaptive(360.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(state.items, key = { it.getString("id") }) { row ->
-                    Surface(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()
+                    val selected = state.article?.optString("id") == row.getString("id")
+                    Surface(shape = RoundedCornerShape(16.dp), color = if (selected) mint else Color.White,
+                        modifier = Modifier.fillMaxWidth()
                         .clickable(enabled = !state.busy) { state.open(row.getString("id")) }) {
                         Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -209,7 +196,8 @@ private fun Feed(state: BriefState) {
                                 }
                                 if (row.getInt("importance") >= 70) Text("重磅", color = Color(0xffaf5019), fontSize = 13.sp)
                             }
-                            Text(row.getString("title"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 26.sp)
+                            Text(row.getString("title"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
+                                lineHeight = 26.sp, minLines = 2)
                             val stocks = row.getJSONArray("stocks")
                             val labels = List(minOf(3, stocks.length())) {
                                 stocks.getJSONObject(it).getString("name")
@@ -218,7 +206,7 @@ private fun Feed(state: BriefState) {
                         }
                     }
                 }
-                if (state.cursor.isNotEmpty()) item {
+                if (state.cursor.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     TextButton(state::next, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("加载更多") }
                 }
             }
@@ -320,7 +308,23 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Text("AI 解读", color = pine, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     if (!row.canExplain()) {
-                        Text("正文尚未完整取得，已暂停解读，避免浪费模型额度。", color = muted, fontSize = 14.sp)
+                        val missing = document?.optJSONArray("missing_pages")
+                        val reason = if (missing != null && missing.length() > 0) {
+                            val unit = if (document.optString("kind") == "pdf") "页" else "段"
+                            "缺少第 " + (0 until minOf(8, missing.length())).joinToString("、") { missing.getInt(it).toString() } +
+                                (if (missing.length() > 8) " 等" else " ") + unit
+                        } else "正文尚未完整取得"
+                        Text("$reason，已暂停解读，避免浪费模型额度。", color = muted, fontSize = 14.sp)
+                    } else if (document != null) {
+                        val unit = if (document.optString("kind") == "pdf") "页" else "段"
+                        Text("选择要解读的$unit，按原编号引用。最多发送 4000 字符。", color = muted, fontSize = 13.sp)
+                        ExplainButton(state, "公告摘录", pages = document.optInt("page_count"), unit = unit) { _, n ->
+                            documentEvidence(row, n)
+                        }
+                        state.analysis?.let {
+                            Hint("旧版缓存 · 基于当时正文开头，未按本次选页生成")
+                            Text(it, lineHeight = 26.sp)
+                        }
                     } else if (state.model.valid()) {
                         state.analysis?.let { Text(it, lineHeight = 26.sp) }
                         val scope = if (content.length > 4000) "仅将正文前 4000 个字符" else "将本条资讯"
@@ -381,18 +385,22 @@ private fun Settings(state: BriefState, back: () -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text("我的模型", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("填写 OpenAI 兼容服务的地址和模型名。密钥加密保存在这台设备上。", color = muted, fontSize = 14.sp)
+            Text("填入可信的 HTTPS 服务地址和密钥后，可获取模型或手动填写名称。密钥加密保存在本机。", color = muted, fontSize = 14.sp)
             Field("服务地址（含 /v1 等路径）", base) {
                 if (it != base) secret = ""
                 base = it
             }
-            Field("模型名称", name) { name = it }
             Field("API Key", secret, true) { secret = it }
+            key(config.base, config.key) {
+                ModelPicker(config, !state.busy) { name = it }
+            }
+            Field("模型名称", name) { name = it }
             Row {
                 Button({ state.saveModel(config) }, enabled = config.valid() && !state.busy) { Text("保存模型") }
                 if (state.model.valid()) TextButton({ state.saveModel(null) }, enabled = !state.busy) { Text("删除配置") }
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            ServiceCheck(state)
             TextButton(state::checkSources, enabled = !state.busy) { Text("查看采集状态") }
             state.sources.forEach { item ->
                 val last = item.optLong("last_ok")
