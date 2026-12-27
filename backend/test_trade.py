@@ -88,6 +88,14 @@ class TradeTest(unittest.TestCase):
         self.assertIsNone(tier([["小于10天", "1%"], ["大于5天", "0%"]], 6, "天"))
         self.assertEqual(otc(side="sell", shares=3)["facts"]["赎回费试算"], UNKNOWN)
 
+    def test_alipay_does_not_inherit_ttfund_rules(self):
+        snapshot = dict(terms=trade_terms(FUND["code"], HTML), checked=FRIDAY.timestamp())
+        for side in ("buy", "sell"):
+            result = evaluate(FUND, TradeInput(channel="alipay", side=side), FRIDAY, snapshot)
+            self.assertEqual(result["status"], "unknown")
+            self.assertEqual(set(result["facts"]), {"交易渠道", "核对时间"})
+            self.assertIn("支付宝", result["facts"]["交易渠道"])
+
     def test_stale_suspended_and_other_channels(self):
         self.assertEqual(otc(age=900, amount=100, used=0)["status"], "unknown")
         closed = otc(text=HTML.replace("限大额", "暂停申购"), amount=50, used=0)

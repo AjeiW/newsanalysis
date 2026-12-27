@@ -18,11 +18,11 @@ import org.json.JSONObject
 
 private val note = Color(0xff536e68)
 
-internal fun tradePayload(listed: Boolean, buy: Boolean, other: Boolean, additional: Boolean,
+internal fun tradePayload(channel: String, buy: Boolean, additional: Boolean,
                           inputs: Map<String, String>): JSONObject {
-    val channel = if (other) "other" else if (listed) "broker" else "ttfund"
+    val listed = channel == "broker"
     val data = JSONObject().put("side", if (buy) "buy" else "sell").put("channel", channel)
-    if (other) return data
+    if (!listed && channel != "ttfund") return data
     val names = when {
         listed -> listOf("shares", "price", "commission", "minimum")
         buy -> listOf("amount", "used")
@@ -42,7 +42,9 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
     val scroll = rememberLazyListState()
     val focus = LocalFocusManager.current
     var buy by remember(code) { mutableStateOf(true) }
-    var other by remember(code) { mutableStateOf(false) }
+    val options = if (listed) mapOf("broker" to "券商普通竞价", "other" to "其他渠道") else channels - "broker"
+    var channel by remember(code) { mutableStateOf(options.keys.first()) }
+    val canEstimate = channel == "broker" || channel == "ttfund"
     var additional by remember(code) { mutableStateOf(false) }
     val inputs = remember(code) { mutableStateMapOf<String, String>() }
     var result by remember(code) { mutableStateOf<JSONObject?>(null) }
@@ -51,7 +53,7 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
         focus.clearFocus()
         expired = false
         result = null
-        state.checkTrade(code, tradePayload(listed, buy, other, additional, inputs)) { result = it }
+        state.checkTrade(code, tradePayload(channel, buy, additional, inputs)) { result = it }
     }
     fun clear() {
         focus.clearFocus()
@@ -77,10 +79,10 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
                 Text(item.getString("name"), fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text(code + "  ·  仅试算，不提交订单", color = note, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(!other, { if (other) { clear(); other = false; check() } },
-                        { Text(if (listed) "券商普通竞价" else "天天基金") }, enabled = !state.busy)
-                    FilterChip(other, { if (!other) { clear(); other = true; check() } },
-                        { Text("其他渠道") }, enabled = !state.busy)
+                    for ((key, label) in options) {
+                        FilterChip(channel == key, { if (channel != key) { clear(); channel = key; check() } },
+                            { Text(label) }, enabled = !state.busy)
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(buy, { if (!buy) { clear(); buy = true; check() } },
@@ -90,8 +92,8 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
                 }
             }
             item {
-                Section(if (other) "渠道核对" else "本次试算") {
-                    if (!other) {
+                Section(if (canEstimate) "本次试算" else "渠道核对") {
+                    if (canEstimate) {
                         if (!listed && buy) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(!additional, { additional = false; result = null },

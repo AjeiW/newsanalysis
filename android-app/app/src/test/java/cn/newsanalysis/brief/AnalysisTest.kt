@@ -8,6 +8,32 @@ import org.junit.Test
 
 class AnalysisTest {
     @Test
+    fun connectionTestUsesTypedModelWithoutListingOrSendingUserData() {
+        val model = Model("https://example.org/v1/", "custom/id", "test-key")
+        var calls = 0
+        model.testConnection { url, key, body ->
+            calls++
+            assertEquals("https://example.org/v1/chat/completions", url)
+            assertEquals(model.key, key)
+            assertEquals(model.name, body.getString("model"))
+            assertEquals(64, body.getInt("max_tokens"))
+            assertEquals("json_object", body.getJSONObject("response_format").getString("type"))
+            val messages = body.getJSONArray("messages")
+            assertEquals(2, messages.length())
+            assertEquals("""Return {"ok":true}""", messages.getJSONObject(1).getString("content"))
+            JSONObject("""{"choices":[{"message":{"content":"{\"ok\":true}"}}]}""")
+        }
+        assertEquals(1, calls)
+        assertTrue(runCatching { model.testConnection { _, _, _ ->
+            JSONObject("""{"choices":[{"message":{"content":"{}"}}]}""")
+        } }.exceptionOrNull() is RequestError)
+        assertTrue(runCatching { model.testConnection { _, _, _ -> JSONObject() } }.isFailure)
+        assertTrue(runCatching { model.copy(name = "").testConnection { _, _, _ ->
+            error("unexpected request")
+        } }.exceptionOrNull() is IllegalArgumentException)
+    }
+
+    @Test
     fun modelListUsesOnlyBaseAndKeyAndKeepsProviderIds() {
         val model = Model("https://example.org/compatible/v1/", "", "test-key")
         assertFalse(model.valid())

@@ -37,7 +37,10 @@ class DigestJob : JobService() {
 
     override fun onStartJob(params: JobParameters): Boolean {
         tasks[params.jobId] = CoroutineScope(Dispatchers.IO).launch {
-            val retry = runCatching { deliveryLock.withLock { deliver() } }.isFailure
+            val retry = runCatching {
+                if (params.jobId == UPDATE_JOB) notifyUpdate()
+                else deliveryLock.withLock { deliver() }
+            }.isFailure
             withContext(Dispatchers.Main) {
                 tasks.remove(params.jobId)
                 jobFinished(params, retry)

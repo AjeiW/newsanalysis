@@ -278,7 +278,7 @@ private fun FundDetail(item: JSONObject, state: BriefState, back: () -> Unit, ad
                         ActionPair(paired, { width ->
                             OutlinedButton({ replay = true }, width, enabled = !state.busy) { Text("策略回测与模拟观察") }
                         }) { width ->
-                            OutlinedButton(addLot, width, enabled = !state.busy) { Text("录入持仓批次") }
+                            OutlinedButton(addLot, width, enabled = !state.busy) { Text("记交易") }
                         }
                     }
                 }

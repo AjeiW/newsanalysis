@@ -25,8 +25,11 @@ UNKNOWN = "待核实"
 CENT = Decimal("0.01")
 
 
+Channel = Literal["ttfund", "alipay", "broker", "other"]
+
+
 class TradeInput(BaseModel):
-    channel: Literal["ttfund", "broker", "other"]
+    channel: Channel
     side: Literal["buy", "sell"]
     amount: Decimal | None = Field(None, gt=0, max_digits=15, decimal_places=2)
     additional: bool = False
@@ -255,7 +258,10 @@ def evaluate(item, order, now, snapshot=None, nav=None):
             unknown.append("请提供实际可用份额，扣除冻结及不可卖出部分")
         elif order.shares is not None and order.shares > order.available:
             blocked.append("超过当前可用份额")
-    if not supported:
+    if order.channel == "alipay" and not listed:
+        facts["交易渠道"] = "支付宝 · 场外基金"
+        unknown.append("支付宝的开放状态、限额、费率和确认时间待核实，请以支付宝交易页面为准。")
+    elif not supported:
         unknown.append("所选渠道没有适用规则，不能套用其他渠道条件")
     elif listed:
         etf(item, order, now, facts, blocked, unknown)

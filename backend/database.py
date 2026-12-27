@@ -35,6 +35,16 @@ position_lots = sa.Table(
     sa.Column("version", sa.Integer, nullable=False),
     sa.Column("payload", sa.JSON, nullable=False),
 )
+position_events = sa.Table(
+    "position_events", metadata,
+    sa.Column("seq", sa.Integer, primary_key=True),
+    sa.Column("email", sa.ForeignKey("users.email"), nullable=False),
+    sa.Column("id", sa.String(36), nullable=False),
+    sa.Column("code", sa.String(6), nullable=False),
+    sa.Column("channel", sa.String(16), nullable=False),
+    sa.Column("payload", sa.JSON, nullable=False),
+    sa.UniqueConstraint("email", "id"),
+)
 risk_plans = sa.Table(
     "risk_plans", metadata,
     sa.Column("email", sa.ForeignKey("users.email"), primary_key=True),

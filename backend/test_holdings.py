@@ -76,6 +76,12 @@ class HoldingsTest(unittest.TestCase):
         with self.db.connect() as c:
             self.assertIsNone(c.scalar(select(position_lots.c.id)))
 
+    def test_alipay_lot_without_channel_terms(self):
+        self.add(channel="alipay")
+        pos = self.view()["positions"][0]
+        self.assertNotIn("fee", pos)
+        self.assertEqual(pos["lots"][0]["fee_note"], "支付宝赎回费率待核实")
+
     def test_lots_fee_boundaries_and_stale_rules(self):
         self.add()
         self.add(confirmed="2026-12-14", cost="150", shares="50")

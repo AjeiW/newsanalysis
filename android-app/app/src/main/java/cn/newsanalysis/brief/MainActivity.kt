@@ -60,6 +60,12 @@ private fun Instant.label(format: String) = DateTimeFormatter.ofPattern(format, 
 
 class MainActivity : ComponentActivity() {
     private val state by viewModels<BriefState>()
+    private val updates by viewModels<AppUpdates>()
+
+    override fun onStart() {
+        super.onStart()
+        updates.checkVersion()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +77,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = pine, background = paper,
                 onBackground = ink, surface = Color.White, onSurface = ink, secondaryContainer = mint)) {
-                BriefApp(state)
+                BriefApp(state, updates)
+                UpdateDialog(updates)
             }
         }
     }
@@ -83,7 +90,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun BriefApp(state: BriefState) {
+private fun BriefApp(state: BriefState, updates: AppUpdates) {
     val snackbar = remember { SnackbarHostState() }
     LaunchedEffect(state.message) {
         if (state.message.isNotEmpty()) {
@@ -104,7 +111,7 @@ private fun BriefApp(state: BriefState) {
         Box(Modifier.fillMaxSize().padding(padding)) {
             when {
                 state.session == null -> Login(state)
-                state.settings -> ReadingColumn { Settings(state, ::back) }
+                state.settings -> ReadingColumn { Settings(state, updates, ::back) }
                 article != null && state.fundPage -> ReadingColumn { Detail(state, article, ::back) }
                 state.fundPage -> FundScreen(state, ::back)
                 else -> ListAndDetail(article != null, { Feed(state) }) {
@@ -341,7 +348,7 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
 }
 
 @Composable
-private fun Settings(state: BriefState, back: () -> Unit) {
+private fun Settings(state: BriefState, updates: AppUpdates, back: () -> Unit) {
     val context = LocalContext.current
     var stocks by remember { mutableStateOf(state.prefs.stocks) }
     var industries by remember { mutableStateOf(state.prefs.industries) }
@@ -385,16 +392,15 @@ private fun Settings(state: BriefState, back: () -> Unit) {
             }
             HorizontalDivider(Modifier.padding(vertical = 12.dp))
             Text("我的模型", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("填入可信的 HTTPS 服务地址和密钥后，可获取模型或手动填写名称。密钥加密保存在本机。", color = muted, fontSize = 14.sp)
+            Text("模型名称可手动输入，或填好 HTTPS 地址和密钥后点右侧箭头选择。密钥加密保存在本机。", color = muted, fontSize = 14.sp)
             Field("服务地址（含 /v1 等路径）", base) {
                 if (it != base) secret = ""
                 base = it
             }
             Field("API Key", secret, true) { secret = it }
             key(config.base, config.key) {
-                ModelPicker(config, !state.busy) { name = it }
+                ModelPicker(config, name, !state.busy) { name = it }
             }
-            Field("模型名称", name) { name = it }
             Row {
                 Button({ state.saveModel(config) }, enabled = config.valid() && !state.busy) { Text("保存模型") }
                 if (state.model.valid()) TextButton({ state.saveModel(null) }, enabled = !state.busy) { Text("删除配置") }
@@ -425,6 +431,13 @@ private fun Settings(state: BriefState, back: () -> Unit) {
                         }
                         if (problem.isNotBlank()) Text(problem + next, color = Color(0xff914313), fontSize = 13.sp)
                     }
+                }
+            }
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("版本 " + BuildConfig.VERSION_NAME, Modifier.weight(1f), color = muted)
+                TextButton({ updates.checkVersion(true) }, enabled = !updates.checking) {
+                    Text(if (updates.checking) "检查中…" else "检查更新")
                 }
             }
             Text(state.session?.email.orEmpty(), color = muted)

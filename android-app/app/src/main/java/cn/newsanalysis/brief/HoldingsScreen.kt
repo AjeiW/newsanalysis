@@ -22,7 +22,7 @@ import java.util.UUID
 
 private val caution = Color(0xff914420)
 
-private fun lotDraft(item: JSONObject) = JSONObject()
+private fun lotDraft(item: JSONObject) = JSONObject().put("action", "buy")
     .put("id", UUID.randomUUID().toString()).put("code", item.getString("code"))
     .put("name", item.getString("name")).put("version", 0)
     .put("channel", if (item.optBoolean("etf") || item.optString("market") == "场内 ETF") "broker" else "other")
@@ -48,9 +48,11 @@ internal fun holdingPayload(draft: JSONObject, plan: Boolean, values: Map<String
 
 @Composable
 internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Unit) {
-    var draft by remember { mutableStateOf(fund?.let(::lotDraft)) }
+    var draft by remember { mutableStateOf<JSONObject?>(null) }
+    var pendingFund by remember { mutableStateOf(fund) }
     var plan by remember { mutableStateOf(false) }
     var book by remember { mutableStateOf<JSONObject?>(null) }
+    var transactions by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<JSONObject?>(null) }
     var removal by remember { mutableStateOf<String?>(null) }
@@ -67,6 +69,7 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
             state.busy -> back()
             report != null -> reset()
             draft != null && book != null -> draft = null
+            transactions -> { transactions = false; reset() }
             history -> { history = false; reset() }
             else -> back()
         }
@@ -74,11 +77,20 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
     BackHandler { leave() }
     LaunchedEffect(reload) {
         if (draft == null && report == null)
-            state.personal(if (history) "reviews" else "holdings") { book = it }
+            state.personal(if (transactions) "transactions" else if (history) "reviews" else "holdings") { result ->
+                book = result
+                pendingFund?.let {
+                    draft = lotDraft(it).apply {
+                        if (!result.optBoolean("transactions_enabled")) remove("action")
+                    }
+                    pendingFund = null
+                }
+            }
     }
     val title = when {
         report != null -> "评估快照"
-        draft != null -> if (plan) "资金与风险设置" else "持仓批次"
+        draft != null -> if (plan) "资金与风险设置" else if (draft?.has("action") == true) "记交易" else "持仓批次"
+        transactions -> "交易记录"
         history -> "历史评估"
         else -> "我的持仓"
     }
@@ -94,7 +106,9 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
         val data = book
         when {
             editor != null -> ReadingColumn {
-                HoldingEditor(editor, plan, state.busy) { body ->
+                if (!plan && editor.has("action")) TransactionEditor(editor, state.busy) { body ->
+                    state.personal("transactions/" + editor.getString("id"), "PUT", body) { reset() }
+                } else HoldingEditor(editor, plan, state.busy) { body ->
                     val path = if (plan) "risk-plan" else "holdings/" + editor.getString("id")
                     state.personal(path, "PUT", body) { reset() }
                 }
@@ -103,6 +117,14 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                 ReviewScreen(review, history, state) { removal = "reviews/" + review.getString("id") }
             }
             data == null -> if (!state.busy) Text("未读取到数据，请刷新。", Modifier.padding(16.dp))
+            transactions -> LazyColumn(contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Hint("按录入时间倒序。每只基金各渠道可从最近一笔有效记录开始撤回。") }
+                if (data.rows("items").isEmpty()) item { Text("暂无交易记录") }
+                for (entry in data.rows("items")) item(key = entry.getString("id")) {
+                    TransactionRow(entry, !state.busy) { removal = "transactions/" + entry.getString("id") }
+                }
+            }
             history -> LazyColumn(contentPadding = PaddingValues(16.dp)) {
                 item { Hint("最近 20 份评估，按当时输入留存。删除持仓不会删除历史快照。") }
                 if (data.rows("items").isEmpty()) item { Text("暂无评估记录") }
@@ -125,6 +147,9 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                             FundLine("浮动盈亏", data.getString("profit") + " 元")
                         } else Hint("估值不齐，暂不汇总市值、盈亏及仓位。请逐只更新。", caution)
                         Hint("不含已实现收益、现金分红和退出费用。仓位按已录入基金市值计算，不含现金。")
+                        if (data.optBoolean("transactions_enabled")) {
+                            OutlinedButton({ transactions = true; reset() }, enabled = !state.busy) { Text("交易记录") }
+                        } else Hint("服务器尚未启用交易记录，可继续按批次管理持仓。")
                         val profile = data.optJSONObject("plan")
                         if (profile != null) {
                             FundLine("投资期限", profile.getString("months") + " 个月")
@@ -152,11 +177,11 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                         verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (!split) item { summary() }
                         if (data.rows("positions").isEmpty()) item {
-                            Hint("暂无持仓。在基金详情选择「录入持仓批次」即可添加。")
+                            Hint("暂无持仓。在基金详情选择「记交易」即可添加。")
                         }
                         for (pos in data.rows("positions")) item(key = pos.getString("code")) {
                             val code = pos.getString("code")
-                            PositionCard(pos, !state.busy,
+                            PositionCard(pos, !state.busy, data.optBoolean("transactions_enabled"),
                                 edit = { plan = false; draft = it },
                                 delete = { removal = "holdings/" + it.getString("id") + "?version=" + it.getInt("version") },
                                 update = { state.personal("holdings/$code/refresh", "POST") { reset() } },
@@ -168,8 +193,9 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
         }
     }
     removal?.let { path ->
-        AlertDialog(onDismissRequest = { removal = null }, title = { Text("确认删除？") },
-            text = { Text(if (path.startsWith("reviews")) "永久删除这份评估快照。"
+        AlertDialog(onDismissRequest = { removal = null }, title = { Text(if (path.startsWith("transactions")) "确认撤回？" else "确认删除？") },
+            text = { Text(if (path.startsWith("transactions")) "将恢复该笔记录之前的持仓，不影响平台实际交易。"
+                else if (path.startsWith("reviews")) "永久删除这份评估快照。"
                 else "只删除这一批持仓记录，不会提交卖出委托。已保存的评估快照仍可单独删除。") },
             confirmButton = { TextButton({
                 removal = null
@@ -199,9 +225,10 @@ private fun HoldingEditor(draft: JSONObject, plan: Boolean, busy: Boolean, submi
             if (plan) Hint("按个人实际情况填写。金额以人民币计，比例范围为大于 0 至 100。")
             else {
                 Text(draft.getString("code") + " · " + draft.getString("name"), fontWeight = FontWeight.Bold)
+                if (draft.optInt("version") == 0) Hint("服务器尚未启用交易记录，当前按持仓批次录入。")
                 Hint("只记录当前仍持有的份额。分红再投、折算或部分赎回后请同步更新份额与成本。")
                 if (broker) Text("券商 · ETF") else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for ((channel, label) in listOf("ttfund" to "天天基金", "other" to "其他渠道"))
+                    for ((channel, label) in channels - "broker")
                         FilterChip(values["channel"] == channel, { values["channel"] = channel }, { Text(label) })
                 }
             }
@@ -210,15 +237,21 @@ private fun HoldingEditor(draft: JSONObject, plan: Boolean, busy: Boolean, submi
             if (key == "confirmed" && broker) continue
             val date = key in listOf("due", "bought", "confirmed")
             item(key) {
-                OutlinedTextField(values[key].orEmpty(), { values[key] = it.take(22); error = false },
-                    modifier = Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
-                    placeholder = { if (date) Text("YYYY-MM-DD") },
-                    keyboardOptions = KeyboardOptions(keyboardType = if (date) KeyboardType.Text else KeyboardType.Decimal))
+                if (date) {
+                    DateField(label, values[key].orEmpty(), future = key == "due",
+                        earliest = if (key == "confirmed") values["bought"] else null) { selected ->
+                        values[key] = selected
+                        if (key == "bought" && values["confirmed"].orEmpty() < selected) values.remove("confirmed")
+                        error = false
+                    }
+                } else OutlinedTextField(values[key].orEmpty(), { values[key] = it.take(22); error = false },
+                    Modifier.fillMaxWidth(), label = { Text(label) }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
             }
         }
         item {
-            Hint("日期格式 YYYY-MM-DD。记录保存在当前后端账号内，不会发送给模型。")
-            if (error) Hint("请补全数字和日期，检查日期格式。", caution)
+            Hint("记录保存在当前后端账号内，不会发送给模型。")
+            if (error) Hint("请补全数字并选择所需日期。", caution)
             Button({
                 runCatching { holdingPayload(draft, plan, values) }.onSuccess(submit).onFailure { error = true }
             }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (plan) "保存设置" else "保存批次") }
@@ -227,7 +260,7 @@ private fun HoldingEditor(draft: JSONObject, plan: Boolean, busy: Boolean, submi
 }
 
 @Composable
-private fun PositionCard(pos: JSONObject, enabled: Boolean, edit: (JSONObject) -> Unit,
+private fun PositionCard(pos: JSONObject, enabled: Boolean, ledger: Boolean, edit: (JSONObject) -> Unit,
                          delete: (JSONObject) -> Unit, update: () -> Unit, assess: () -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Section(pos.getString("code") + " · " + pos.getString("name")) {
@@ -239,26 +272,32 @@ private fun PositionCard(pos: JSONObject, enabled: Boolean, edit: (JSONObject) -
             val q = pos.getJSONObject("quote")
             FundLine(if (pos.getBoolean("etf")) "收盘价" else "单位净值", q.getString("price") + " · " + q.getString("day"))
             FundLine("参考市值 / 盈亏", pos.getString("value") + " / " + pos.getString("profit") + " 元")
-            FundLine("浮盈亏比例", pos.getString("gain") + "%")
+            if (!pos.isNull("gain")) FundLine("浮盈亏比例", pos.getString("gain") + "%")
             if (pos.has("weight")) FundLine("组合占比", pos.getString("weight") + "%")
             if (pos.optBoolean("over")) Hint("超过个人单基金上限", caution)
             if (!pos.getBoolean("etf")) FundLine("赎回费估算", if (pos.has("fee")) pos.getString("fee") + " 元" else "待核实")
             Hint(q.getString("source") + " · 估值为参考值，更新后再核对费用。")
         }
+        if (ledger) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (action in listOf("buy", "sell")) OutlinedButton({
+                val draft = lotDraft(pos).put("action", action)
+                lots.map { it.getString("channel") }.distinct().singleOrNull()?.let { draft.put("channel", it) }
+                edit(draft)
+            }, enabled = enabled) { Text("记" + actions[action]) }
+        }
         Row(Modifier.horizontalScroll(rememberScrollState())) {
-            TextButton({ expanded = !expanded }) { Text(if (expanded) "收起批次" else "管理批次") }
+            TextButton({ expanded = !expanded }) { Text(if (expanded) "收起批次" else "查看批次") }
             TextButton(update, enabled = enabled) { Text("更新数据") }
             Button(assess, enabled = enabled) { Text("评估并保存") }
         }
         if (expanded) {
+            if (!ledger) OutlinedButton({
+                edit(lotDraft(pos).apply { remove("action") })
+            }, enabled = enabled) { Text("增加批次") }
             for (lot in lots) {
                 HorizontalDivider()
-                val channel = when (lot.getString("channel")) {
-                    "broker" -> "券商"
-                    "ttfund" -> "天天基金"
-                    else -> "其他渠道"
-                }
-                Text(lot.getString("bought") + " · " + channel + " · " + lot.getString("shares") + " 份")
+                val channel = channels[lot.getString("channel")] ?: "其他渠道"
+                Text((if (lot.optString("origin") == "opening") "期初截至 " else "") + lot.getString("bought") + " · " + channel + " · " + lot.getString("shares") + " 份")
                 Hint("成本 " + lot.getString("cost") + " 元" +
                     if (lot.has("profit")) " · 浮盈亏 " + lot.getString("profit") + " 元" else "")
                 if (!lot.isNull("confirmed")) Hint("申购确认 " + lot.getString("confirmed"))
@@ -267,12 +306,12 @@ private fun PositionCard(pos: JSONObject, enabled: Boolean, edit: (JSONObject) -
                     Hint("费率 " + lot.getString("rate") + " · 约 " + lot.getString("fee") + " 元 · 核对 " + lot.stamp("rules_at"))
                 }
                 if (lot.has("fee_note")) Hint(lot.getString("fee_note"))
-                Row {
+                if (!lot.optBoolean("managed") && !lot.has("origin")) Row {
                     TextButton({ edit(lot) }, enabled = enabled) { Text("编辑") }
                     TextButton({ delete(lot) }, enabled = enabled) { Text("删除") }
                 }
             }
-            OutlinedButton({ edit(lotDraft(pos)) }, enabled = enabled) { Text("增加批次") }
+
         }
     }
 }

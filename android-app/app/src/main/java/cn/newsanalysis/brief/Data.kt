@@ -209,15 +209,27 @@ fun explain(model: Model, report: JSONObject): String {
     return parseAnalysis(chatCompletion(model, PROMPT, article.toString()))
 }
 
-internal fun chatCompletion(model: Model, prompt: String, input: String): String {
+private fun postChat(url: String, key: String, body: JSONObject) =
+    request(url, "POST", key, body, true)
+
+internal fun Model.testConnection(post: (String, String, JSONObject) -> JSONObject = ::postChat) {
+    val text = chatCompletion(this, "Reply with JSON only.", """Return {"ok":true}""", 64, post)
+    if (JSONObject(text).opt("ok") != true) throw RequestError(0, "服务已响应，但未返回预期的测试结果。")
+}
+
+internal fun chatCompletion(model: Model, prompt: String, input: String) =
+    chatCompletion(model, prompt, input, 900, ::postChat)
+
+private fun chatCompletion(model: Model, prompt: String, input: String, maxTokens: Int,
+                           post: (String, String, JSONObject) -> JSONObject): String {
     require(model.valid())
     val messages = JSONArray()
         .put(JSONObject().put("role", "system").put("content", prompt))
         .put(JSONObject().put("role", "user").put("content", input))
     val body = JSONObject().put("model", model.name).put("messages", messages)
-        .put("temperature", 0.3).put("max_tokens", 900)
+        .put("temperature", 0.3).put("max_tokens", maxTokens)
         .put("response_format", JSONObject().put("type", "json_object"))
-    val response = request(model.base + "/chat/completions", "POST", model.key, body, true)
+    val response = post(model.base.trimEnd('/') + "/chat/completions", model.key, body)
     val text = response.getJSONArray("choices").getJSONObject(0)
         .getJSONObject("message").getString("content").trim()
     return text

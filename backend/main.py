@@ -24,7 +24,7 @@ from .collector import BEIJING, backfill, collect, indexed_reports, make_digests
 from .database import (codes, devices, digests, documents, engine_for, insert_once, receipts,
                        report_meta, reports, sessions, source_runs, source_state, users)
 from .documents import DOCUMENT_SOURCES, describe, document_for, process_next
-from . import backtest, funds, holdings, market, reviews, trade
+from . import backtest, funds, holdings, ledger, market, reviews, trade
 from .news import CATEGORIES
 from .push import notify
 from .sources import SOURCES
@@ -133,7 +133,7 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
             if owns_engine:
                 engine.dispose()
 
-    app = FastAPI(title="财报速递", version="0.7.0", lifespan=lifespan,
+    app = FastAPI(title="财报速递", version="0.8.1", lifespan=lifespan,
                   openapi_url="/openapi.json" if docs else None)
     app.state.workers = []
     prefix = "/api/v1"
@@ -223,9 +223,21 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
             conn.execute(digests.delete().where(digests.c.email == session["email"], digests.c.day == day))
         return body.model_dump()
 
+    @app.get(prefix + "/me/transactions")
+    def transactions(session=Depends(authenticate)):
+        return ledger.history(engine, session["email"])
+
+    @app.put(prefix + "/me/transactions/{event_id}")
+    def record_transaction(event_id: UUID, body: ledger.Entry, session=Depends(authenticate)):
+        return ledger.record(engine, session["email"], str(event_id), body)
+
+    @app.delete(prefix + "/me/transactions/{event_id}")
+    def undo_transaction(event_id: UUID, session=Depends(authenticate)):
+        return ledger.undo(engine, session["email"], str(event_id))
+
     @app.get(prefix + "/me/holdings")
     def my_holdings(session=Depends(authenticate)):
-        return holdings.overview(engine, session["email"])
+        return dict(holdings.overview(engine, session["email"]), transactions_enabled=True)
 
     @app.put(prefix + "/me/holdings/{lot_id}")
     def save_lot(lot_id: UUID, body: holdings.Lot, session=Depends(authenticate)):

@@ -1,17 +1,17 @@
-"""Account-owned snapshots of remaining shares, not a transaction or brokerage ledger."""
+"""Account holdings and valuation of remaining shares."""
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal as D, ROUND_HALF_UP
-from typing import Literal
 
 import sqlalchemy as sa
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from . import backtest, funds, market, trade
-from .database import (fund_navs, fund_series, insert_once, position_lots as lots,
+from .database import (position_events, fund_navs, fund_series, insert_once, position_lots as lots,
                        risk_plans as plans)
 from .sources import BEIJING
+from .ledger import guard_legacy, lock_owner
 
 
 class Lot(BaseModel):
@@ -19,7 +19,7 @@ class Lot(BaseModel):
     version: int = Field(ge=0, le=2147483646)
     bought: date
     confirmed: date | None = None
-    channel: Literal["ttfund", "other", "broker"]
+    channel: trade.Channel
     shares: D = Field(gt=0, max_digits=15, decimal_places=4)
     cost: D = Field(gt=0, max_digits=16, decimal_places=2)
 
@@ -57,6 +57,9 @@ def save(engine, email, body, lot_id=None):
         data.update(name=item["name"], market=item["market"], kind=item["kind"])
         table, key = lots, dict(email=email, id=lot_id, code=body.code)
     with engine.begin() as conn:
+        if lot_id is not None:
+            lock_owner(conn, email)
+            guard_legacy(conn, email, lot_id, body.code, body.channel)
         if not body.version:
             changed = insert_once(conn, table, dict(key, version=1, payload=data))
         else:
@@ -69,6 +72,8 @@ def save(engine, email, body, lot_id=None):
 
 def remove(engine, email, lot_id, version):
     with engine.begin() as conn:
+        lock_owner(conn, email)
+        guard_legacy(conn, email, lot_id)
         if not conn.execute(lots.delete().where(lots.c.email == email, lots.c.id == lot_id,
                                                lots.c.version == version)).rowcount:
             raise HTTPException(409, "记录已变更，请刷新后重试")
@@ -113,6 +118,10 @@ def quote(conn, code, etf, expected):
 
 
 def redemption(lot, rules, now, gross):
+    if not lot["confirmed"]:
+        return dict(fee_note="期初持有时间未知，赎回费待核实")
+    if lot["channel"] == "alipay":
+        return dict(fee_note="支付宝赎回费率待核实")
     if lot["channel"] != "ttfund":
         return dict(fee_note="其他渠道费率待核实")
     if not backtest.supported(lot):
@@ -149,7 +158,12 @@ def overview(engine, email):
     positions = []
     with engine.connect() as conn:
         plan, rows = records(conn, email)
+        managed = {(code, channel) for code, channel, payload in conn.execute(
+            sa.select(position_events.c.code, position_events.c.channel, position_events.c.payload)
+            .where(position_events.c.email == email)) if payload["status"] == "done"}
         for lot in rows:
+            if (lot["code"], lot["channel"]) in managed:
+                lot["managed"] = True
             groups[lot["code"]].append(lot)
         for code, batches in groups.items():
             first = batches[0]
@@ -170,7 +184,7 @@ def overview(engine, email):
                 if not etf:
                     lot.update(redemption(lot, rules, now, gross))
             value = total * D(q["price"])
-            pos.update(value=money(value), profit=money(value-cost), gain=money((value-cost)*100/cost))
+            pos.update(value=money(value), profit=money(value-cost), gain=money((value-cost)*100/cost) if cost else None)
             if all("fee" in lot for lot in batches):
                 pos["fee"] = money(sum(D(lot["fee"]) for lot in batches))
     cost = sum((D(p["cost"]) for p in positions), D(0))

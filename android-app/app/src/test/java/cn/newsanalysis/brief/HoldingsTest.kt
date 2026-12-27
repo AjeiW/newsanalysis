@@ -6,6 +6,18 @@ import org.junit.Test
 
 class HoldingsTest {
     @Test
+    fun saleKeepsNetAmountAndSharesSeparate() {
+        val draft = JSONObject().put("code", "110022")
+        val values = mapOf("action" to "sell", "amount" to "148.76", "shares" to "100.01",
+            "day" to "2026-10-19", "confirmed" to "2026-10-21", "fee" to "", "order" to "oldest")
+        val body = transactionPayload(draft, values)
+        assertEquals("148.76", body.getString("amount"))
+        assertEquals("100.01", body.getString("shares"))
+        assertFalse(body.has("fee"))
+        assertTrue(runCatching { transactionPayload(draft, values + ("shares" to "")) }.isFailure)
+    }
+
+    @Test
     fun lotFieldsDoNotEchoPricesOrOldServerState() {
         val draft = JSONObject("""{"version":3,"code":"510300","price":"2"}""")
         val fields = mapOf("channel" to "broker", "bought" to "2026-12-18",
