@@ -22,7 +22,11 @@ import javax.crypto.spec.GCMParameterSpec
 data class Session(val email: String, val token: String)
 data class Model(val base: String = "", val name: String = "", val key: String = "")
 data class Prefs(val stocks: String = "", val industries: String = "",
-                 val enabled: Boolean = false, val time: String = "08:30")
+                 val enabled: Boolean = false, val time: String = "08:30") {
+    fun withStocks(entries: List<String>) = copy(stocks = entries.joinToString("、"))
+    fun withReminders(industries: String, enabled: Boolean, time: String) =
+        copy(industries = industries, enabled = enabled, time = time)
+}
 
 fun hash(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray())
     .joinToString("") { "%02x".format(it) }
@@ -148,10 +152,10 @@ internal val backendUrl: String by lazy {
 fun api(path: String, session: Session? = null, method: String = "GET", data: JSONObject? = null) =
     request(backendUrl + "/api/v1" + path, method, session?.token.orEmpty(), data)
 
-private fun keywords(value: String) = JSONArray(value.split(Regex("[、,，\\s]+"))
-    .filter { it.isNotBlank() }.distinct())
+internal fun keywords(value: String) = value.split(Regex("[、,，\\s]+"))
+    .filter { it.isNotBlank() }.distinct()
 
-fun Prefs.json() = JSONObject().put("stocks", keywords(stocks)).put("industries", keywords(industries))
+fun Prefs.json() = JSONObject().put("stocks", JSONArray(keywords(stocks))).put("industries", JSONArray(keywords(industries)))
     .put("enabled", enabled).put("remind_at", time)
 
 fun JSONObject.strings(key: String): List<String> {

@@ -1,6 +1,7 @@
 package cn.newsanalysis.brief
 
 import androidx.compose.foundation.clickable
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -10,7 +11,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +59,7 @@ internal fun ModelPicker(config: Model, name: String, enabled: Boolean, select: 
             }
         })
     if (valid) Hint("列表从 " + URI(config.base).host + " 获取，不发送资讯和持仓。")
-    error?.let { Hint(it, Color(0xff914420)) }
+    error?.let { Hint(it, warning) }
     key(config.name) {
         ConnectionTest(config, enabled && !loading, testing) { testing = it }
     }
@@ -101,7 +101,7 @@ private fun ConnectionTest(config: Model, enabled: Boolean, testing: Boolean, se
         Text(if (testing) "测试中…" else "测试连通")
     }
     if (passed) Hint("连接成功，模型已按要求返回 JSON。")
-    failure?.let { Hint(it, Color(0xff914420)) }
+    failure?.let { Hint(it, warning) }
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },
         title = { Text("测试模型连通性") },

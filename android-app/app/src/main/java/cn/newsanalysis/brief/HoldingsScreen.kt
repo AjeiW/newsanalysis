@@ -10,7 +10,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -20,7 +19,6 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.util.UUID
 
-private val caution = Color(0xff914420)
 
 private fun lotDraft(item: JSONObject) = JSONObject().put("action", "buy")
     .put("id", UUID.randomUUID().toString()).put("code", item.getString("code"))
@@ -94,104 +92,110 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
         history -> "历史评估"
         else -> "我的持仓"
     }
-    Column {
-        Row {
-            Box(Modifier.weight(1f)) { PageHeader(title, ::leave) }
-            if (draft == null && report == null)
-                TextButton(::reset, enabled = !state.busy) { Text("刷新") }
-        }
-        if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-        val editor = draft
-        val review = report
-        val data = book
-        when {
-            editor != null -> ReadingColumn {
-                if (!plan && editor.has("action")) TransactionEditor(editor, state.busy) { body ->
-                    state.personal("transactions/" + editor.getString("id"), "PUT", body) { reset() }
-                } else HoldingEditor(editor, plan, state.busy) { body ->
-                    val path = if (plan) "risk-plan" else "holdings/" + editor.getString("id")
-                    state.personal(path, "PUT", body) { reset() }
-                }
+    val root = fund == null && draft == null && report == null && !transactions && !history
+    @Composable
+    fun body() {
+        Column {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                if (root) RootTitle(title, Modifier.weight(1f))
+                else Box(Modifier.weight(1f)) { PageHeader(title, ::leave) }
+                if (draft == null && report == null)
+                    TextButton(::reset, enabled = !state.busy) { Text("刷新") }
             }
-            review != null -> ReadingColumn {
-                ReviewScreen(review, history, state) { removal = "reviews/" + review.getString("id") }
-            }
-            data == null -> if (!state.busy) Text("未读取到数据，请刷新。", Modifier.padding(16.dp))
-            transactions -> LazyColumn(contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Hint("按录入时间倒序。每只基金各渠道可从最近一笔有效记录开始撤回。") }
-                if (data.rows("items").isEmpty()) item { Text("暂无交易记录") }
-                for (entry in data.rows("items")) item(key = entry.getString("id")) {
-                    TransactionRow(entry, !state.busy) { removal = "transactions/" + entry.getString("id") }
-                }
-            }
-            history -> LazyColumn(contentPadding = PaddingValues(16.dp)) {
-                item { Hint("最近 20 份评估，按当时输入留存。删除持仓不会删除历史快照。") }
-                if (data.rows("items").isEmpty()) item { Text("暂无评估记录") }
-                for (r in data.rows("items")) item {
-                    TextButton({
-                        state.personal("reviews/" + r.getString("id")) { report = it }
-                    }, enabled = !state.busy) {
-                        Text(r.stamp("created") + "  " + r.getString("code") + "  " + r.getString("action"))
+            if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            val editor = draft
+            val review = report
+            val data = book
+            when {
+                editor != null -> ReadingColumn {
+                    if (!plan && editor.has("action")) TransactionEditor(editor, state.busy) { body ->
+                        state.personal("transactions/" + editor.getString("id"), "PUT", body) { reset() }
+                    } else HoldingEditor(editor, plan, state.busy) { body ->
+                        val path = if (plan) "risk-plan" else "holdings/" + editor.getString("id")
+                        state.personal(path, "PUT", body) { reset() }
                     }
                 }
-            }
-            else -> BoxWithConstraints(Modifier.fillMaxSize()) {
-                val split = splitWindow(maxWidth.value.toInt(), LocalDensity.current.fontScale)
-                @Composable
-                fun summary() {
-                    Section("基金组合 · " + data.optString("expected").ifBlank { "日历待核实" }) {
-                        FundLine("含费总成本", data.getString("cost") + " 元")
-                        if (data.getBoolean("complete")) {
-                            FundLine("参考市值", data.getString("value") + " 元")
-                            FundLine("浮动盈亏", data.getString("profit") + " 元")
-                        } else Hint("估值不齐，暂不汇总市值、盈亏及仓位。请逐只更新。", caution)
-                        Hint("不含已实现收益、现金分红和退出费用。仓位按已录入基金市值计算，不含现金。")
-                        if (data.optBoolean("transactions_enabled")) {
-                            OutlinedButton({ transactions = true; reset() }, enabled = !state.busy) { Text("交易记录") }
-                        } else Hint("服务器尚未启用交易记录，可继续按批次管理持仓。")
-                        val profile = data.optJSONObject("plan")
-                        if (profile != null) {
-                            FundLine("投资期限", profile.getString("months") + " 个月")
-                            FundLine("可用现金", profile.getString("cash") + " 元")
-                            FundLine("计划用款", profile.getString("need") + " 元" +
-                                if (profile.isNull("due")) "" else " · " + profile.getString("due"))
-                            FundLine("现金缺口", data.getString("gap") + " 元")
-                            FundLine("回撤容忍度", profile.getString("max_loss") + "%")
-                            FundLine("单基金上限", profile.getString("max_weight") + "%")
+                review != null -> ReadingColumn {
+                    ReviewScreen(review, history, state) { removal = "reviews/" + review.getString("id") }
+                }
+                data == null -> if (!state.busy) Text("未读取到数据，请刷新。", Modifier.padding(16.dp))
+                transactions -> LazyColumn(contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item { Hint("按录入时间倒序。每只基金各渠道可从最近一笔有效记录开始撤回。") }
+                    if (data.rows("items").isEmpty()) item { Text("暂无交易记录") }
+                    for (entry in data.rows("items")) item(key = entry.getString("id")) {
+                        TransactionRow(entry, !state.busy) { removal = "transactions/" + entry.getString("id") }
+                    }
+                }
+                history -> LazyColumn(contentPadding = PaddingValues(16.dp)) {
+                    item { Hint("最近 20 份评估，按当时输入留存。删除持仓不会删除历史快照。") }
+                    if (data.rows("items").isEmpty()) item { Text("暂无评估记录") }
+                    for (r in data.rows("items")) item {
+                        TextButton({
+                            state.personal("reviews/" + r.getString("id")) { report = it }
+                        }, enabled = !state.busy) {
+                            Text(r.stamp("created") + "  " + r.getString("code") + "  " + r.getString("action"))
                         }
-                        Row {
-                            TextButton({ plan = true; draft = profile ?: JSONObject() }, enabled = !state.busy) {
-                                Text("资金与风险设置")
+                    }
+                }
+                else -> BoxWithConstraints(Modifier.fillMaxSize()) {
+                    val split = splitWindow(maxWidth.value.toInt(), LocalDensity.current.fontScale)
+                    @Composable
+                    fun summary() {
+                        Section("基金组合 · " + data.optString("expected").ifBlank { "日历待核实" }) {
+                            FundLine("含费总成本", data.getString("cost") + " 元")
+                            if (data.getBoolean("complete")) {
+                                FundLine("参考市值", data.getString("value") + " 元")
+                                FundLine("浮动盈亏", data.getString("profit") + " 元")
+                            } else Hint("估值不齐，暂不汇总市值、盈亏及仓位。请逐只更新。", warning)
+                            Hint("不含已实现收益、现金分红和退出费用。仓位按已录入基金市值计算，不含现金。")
+                            if (data.optBoolean("transactions_enabled")) {
+                                OutlinedButton({ transactions = true; reset() }, enabled = !state.busy) { Text("交易记录") }
+                            } else Hint("服务器尚未启用交易记录，可继续按批次管理持仓。")
+                            val profile = data.optJSONObject("plan")
+                            if (profile != null) {
+                                FundLine("投资期限", profile.getString("months") + " 个月")
+                                FundLine("可用现金", profile.getString("cash") + " 元")
+                                FundLine("计划用款", profile.getString("need") + " 元" +
+                                    if (profile.isNull("due")) "" else " · " + profile.getString("due"))
+                                FundLine("现金缺口", data.getString("gap") + " 元")
+                                FundLine("回撤容忍度", profile.getString("max_loss") + "%")
+                                FundLine("单基金上限", profile.getString("max_weight") + "%")
                             }
-                            TextButton({ history = true; reset() }, enabled = !state.busy) { Text("历史评估") }
+                            Row {
+                                TextButton({ plan = true; draft = profile ?: JSONObject() }, enabled = !state.busy) {
+                                    Text("资金与风险设置")
+                                }
+                                TextButton({ history = true; reset() }, enabled = !state.busy) { Text("历史评估") }
+                            }
+                            Hint("从基金详情录入新基金。评估会保存当时的持仓与设置，仅供本账号复查。")
                         }
-                        Hint("从基金详情录入新基金。评估会保存当时的持仓与设置，仅供本账号复查。")
                     }
-                }
-                Row {
-                    if (split) Column(Modifier.fillMaxWidth(.4f).verticalScroll(rememberScrollState()).padding(16.dp)) {
-                        summary()
-                    }
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (!split) item { summary() }
-                        if (data.rows("positions").isEmpty()) item {
-                            Hint("暂无持仓。在基金详情选择「记交易」即可添加。")
+                    Row {
+                        if (split) Column(Modifier.fillMaxWidth(.4f).verticalScroll(rememberScrollState()).padding(16.dp)) {
+                            summary()
                         }
-                        for (pos in data.rows("positions")) item(key = pos.getString("code")) {
-                            val code = pos.getString("code")
-                            PositionCard(pos, !state.busy, data.optBoolean("transactions_enabled"),
-                                edit = { plan = false; draft = it },
-                                delete = { removal = "holdings/" + it.getString("id") + "?version=" + it.getInt("version") },
-                                update = { state.personal("holdings/$code/refresh", "POST") { reset() } },
-                                assess = { state.personal("reviews/$code", "POST") { report = it } })
+                        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (!split) item { summary() }
+                            if (data.rows("positions").isEmpty()) item {
+                                Hint("暂无持仓。在基金详情选择「记交易」即可添加。")
+                            }
+                            for (pos in data.rows("positions")) item(key = pos.getString("code")) {
+                                val code = pos.getString("code")
+                                PositionCard(pos, !state.busy, data.optBoolean("transactions_enabled"),
+                                    edit = { plan = false; draft = it },
+                                    delete = { removal = "holdings/" + it.getString("id") + "?version=" + it.getInt("version") },
+                                    update = { state.personal("holdings/$code/refresh", "POST") { reset() } },
+                                    assess = { state.personal("reviews/$code", "POST") { report = it } })
+                            }
                         }
                     }
                 }
             }
         }
     }
+    if (fund == null) TabLayout(state, root) { body() } else body()
     removal?.let { path ->
         AlertDialog(onDismissRequest = { removal = null }, title = { Text(if (path.startsWith("transactions")) "确认撤回？" else "确认删除？") },
             text = { Text(if (path.startsWith("transactions")) "将恢复该笔记录之前的持仓，不影响平台实际交易。"
@@ -251,7 +255,7 @@ private fun HoldingEditor(draft: JSONObject, plan: Boolean, busy: Boolean, submi
         }
         item {
             Hint("记录保存在当前后端账号内，不会发送给模型。")
-            if (error) Hint("请补全数字并选择所需日期。", caution)
+            if (error) Hint("请补全数字并选择所需日期。", warning)
             Button({
                 runCatching { holdingPayload(draft, plan, values) }.onSuccess(submit).onFailure { error = true }
             }, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text(if (plan) "保存设置" else "保存批次") }
@@ -267,14 +271,14 @@ private fun PositionCard(pos: JSONObject, enabled: Boolean, ledger: Boolean, edi
         val lots = pos.rows("lots")
         FundLine("持有份额", pos.getString("shares") + " 份 · " + lots.size + " 批")
         FundLine("总成本 / 每份", pos.getString("cost") + " / " + pos.getString("average"))
-        if (pos.has("warning")) Hint(pos.getString("warning"), caution)
+        if (pos.has("warning")) Hint(pos.getString("warning"), warning)
         else {
             val q = pos.getJSONObject("quote")
             FundLine(if (pos.getBoolean("etf")) "收盘价" else "单位净值", q.getString("price") + " · " + q.getString("day"))
             FundLine("参考市值 / 盈亏", pos.getString("value") + " / " + pos.getString("profit") + " 元")
             if (!pos.isNull("gain")) FundLine("浮盈亏比例", pos.getString("gain") + "%")
             if (pos.has("weight")) FundLine("组合占比", pos.getString("weight") + "%")
-            if (pos.optBoolean("over")) Hint("超过个人单基金上限", caution)
+            if (pos.optBoolean("over")) Hint("超过个人单基金上限", warning)
             if (!pos.getBoolean("etf")) FundLine("赎回费估算", if (pos.has("fee")) pos.getString("fee") + " 元" else "待核实")
             Hint(q.getString("source") + " · 估值为参考值，更新后再核对费用。")
         }

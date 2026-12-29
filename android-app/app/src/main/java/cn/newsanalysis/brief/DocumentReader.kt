@@ -30,7 +30,7 @@ private fun highlighted(text: String, query: String) = buildAnnotatedString {
         var start = text.indexOf(query, ignoreCase = true)
         while (start >= 0) {
             val end = start + query.length
-            addStyle(SpanStyle(background = Color(0xffffe09b)), start, end)
+            addStyle(SpanStyle(color = Color(0xff302200), background = Color(0xffffe09b)), start, end)
             start = text.indexOf(query, end, ignoreCase = true)
         }
     }

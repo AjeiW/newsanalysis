@@ -13,8 +13,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.res.painterResource
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -31,25 +36,21 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.view.WindowCompat
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val pine = Color(0xff104e45)
-private val paper = Color(0xfff5f6f2)
-private val ink = Color(0xff182d2a)
-private val muted = Color(0xff627572)
-private val mint = Color(0xffbcf4d5)
 private val sections = linkedMapOf(
     "" to "全部", "financials" to "财报", "forecast" to "业绩预告", "company" to "公司公告",
     "business" to "企业动态", "industry" to "行业动态", "macro" to "宏观政策", "market" to "市场行情"
@@ -69,14 +70,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
-        }
+        enableEdgeToEdge()
         if (savedInstanceState == null) intent.getStringExtra("report")?.let(state::fromNotification)
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = pine, background = paper,
-                onBackground = ink, surface = Color.White, onSurface = ink, secondaryContainer = mint)) {
+            BriefTheme {
                 BriefApp(state, updates)
                 UpdateDialog(updates)
             }
@@ -99,23 +96,40 @@ private fun BriefApp(state: BriefState, updates: AppUpdates) {
         }
     }
     val article = state.article
-    fun back() {
-        when {
-            state.settings -> state.settings = false
-            state.article != null -> state.article = null
-            state.fundPage -> state.leaveFund()
-        }
-    }
-    BackHandler(state.settings || article != null || state.fundPage) { back() }
-    Scaffold(snackbarHost = { SnackbarHost(snackbar) }, modifier = Modifier.imePadding()) { padding ->
+    val tab = state.tab
+    BackHandler(state.settings || article != null || tab != MainTab.HOME, onBack = state::navigateBack)
+    val atRoot = state.session != null && !state.settings && article == null && state.fund == null
+    Scaffold(snackbarHost = {
+        SnackbarHost(snackbar, Modifier.padding(bottom = if (atRoot) 80.dp else 0.dp))
+    }, modifier = Modifier.imePadding()) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
-            when {
-                state.session == null -> Login(state)
-                state.settings -> ReadingColumn { Settings(state, updates, ::back) }
-                article != null && state.fundPage -> ReadingColumn { Detail(state, article, ::back) }
-                state.fundPage -> FundScreen(state, ::back)
-                else -> ListAndDetail(article != null, { Feed(state) }) {
-                    if (article != null) key(article.getString("id")) { Detail(state, article, ::back) }
+            if (state.session == null) Login(state)
+            else {
+                val pages = rememberSaveableStateHolder()
+                when {
+                    state.settings -> ReadingColumn { Settings(state, state::navigateBack) }
+                    article != null && tab != MainTab.HOME -> ReadingColumn { Detail(state, article, state::navigateBack) }
+                    else -> pages.SaveableStateProvider(tab.name) {
+                        when (tab) {
+                            MainTab.HOME -> TabLayout(state, article == null) {
+                                ListAndDetail(article != null, { Feed(state) }) {
+                                    if (article != null) key(article.getString("id")) {
+                                        Detail(state, article, state::navigateBack)
+                                    }
+                                }
+                            }
+                            MainTab.WATCHLIST -> TabLayout(state, true) {
+                                ReadingColumn { Watchlist(state) }
+                            }
+                            MainTab.FUNDS -> TabLayout(state, state.fund == null) {
+                                FundScreen(state, state::navigateBack)
+                            }
+                            MainTab.HOLDINGS -> HoldingsScreen(state, null, state::navigateBack)
+                            MainTab.PROFILE -> TabLayout(state, true) {
+                                ReadingColumn { Profile(state, updates) }
+                            }
+                        }
+                    }
                 }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -124,49 +138,101 @@ private fun BriefApp(state: BriefState, updates: AppUpdates) {
 }
 
 @Composable
+internal fun TabLayout(state: BriefState, showBar: Boolean, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) { content() }
+        if (showBar) {
+            HorizontalDivider()
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp,
+                windowInsets = WindowInsets(0)) {
+                MainTab.entries.forEach { tab ->
+                    val selected = state.tab == tab
+                    NavigationBarItem(selected, { state.selectTab(tab) }, enabled = !state.busy,
+                        icon = {
+                            when (tab) {
+                                MainTab.HOME -> Icon(Icons.Default.Home, null)
+                                MainTab.WATCHLIST -> Icon(Icons.Default.Star, null)
+                                MainTab.FUNDS -> Icon(painterResource(R.drawable.nav_funds), null)
+                                MainTab.HOLDINGS -> Icon(painterResource(R.drawable.nav_book), null)
+                                MainTab.PROFILE -> Icon(Icons.Default.Person, null)
+                            }
+                        },
+                        label = { Text(tab.title, fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = gold,
+                            selectedIconColor = masthead, selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unselectedIconColor = muted, unselectedTextColor = muted))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RootTitle(title: String, modifier: Modifier = Modifier) {
+    Text(title, modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+        style = MaterialTheme.typography.headlineLarge)
+}
+
+@Composable
 internal fun Field(label: String, value: String, secret: Boolean = false, change: (String) -> Unit) {
     OutlinedTextField(value, change, singleLine = true, label = { Text(label) },
-        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp),
+        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp),
         visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None)
 }
 
 
 @Composable
-private fun Feed(state: BriefState) {
-    Column {
-        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 20.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(Instant.now().label("M 月 d 日  EEEE"), fontSize = 13.sp, color = muted)
-                Text("今日快讯", fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            }
-            FilledTonalButton({ state.searchFunds(true) }, enabled = state.ready && !state.busy) { Text("基金") }
-            IconButton(state::refresh, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
-            IconButton({ state.settings = true }, enabled = state.ready && !state.busy) {
-                Icon(Icons.Default.Settings, "设置")
-            }
+private fun FeedHeader(state: BriefState) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(Instant.now().label("M 月 d 日   EEEE"), style = MaterialTheme.typography.bodySmall, color = muted)
+            Text("今日快讯", style = MaterialTheme.typography.headlineLarge)
         }
-        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(state.watch, { state.filter(!state.watch, state.category) },
-                { Text("仅自选") }, enabled = !state.busy, shape = RoundedCornerShape(50))
-            VerticalDivider(Modifier.padding(horizontal = 10.dp).height(20.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(end = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                sections.forEach { (section, label) ->
-                    FilterChip(state.category == section, { state.filter(state.watch, section) },
-                        { Text(label) }, enabled = !state.busy, shape = RoundedCornerShape(50),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = pine, selectedLabelColor = Color.White))
+        IconButton(state::refresh, enabled = !state.busy) { Icon(Icons.Default.Refresh, "刷新") }
+    }
+}
+
+@Composable
+private fun FeedFilters(state: BriefState) {
+    Row(Modifier.fillMaxWidth().padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(state.watch, { state.filter(!state.watch, state.category) },
+            { Text("仅自选") }, enabled = !state.busy, shape = RoundedCornerShape(7.dp),
+            border = null, colors = FilterChipDefaults.filterChipColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant, labelColor = MaterialTheme.colorScheme.onSurface,
+                selectedContainerColor = gold, selectedLabelColor = masthead))
+        VerticalDivider(Modifier.padding(start = 10.dp, end = 2.dp).height(18.dp))
+        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup().padding(end = 10.dp)) {
+            sections.forEach { (section, label) ->
+                val selected = state.category == section
+                Box(Modifier.selectable(selected, enabled = !state.busy, role = Role.Tab) {
+                    state.filter(state.watch, section)
+                }.heightIn(min = 52.dp).padding(horizontal = 11.dp), contentAlignment = Alignment.Center) {
+                    Text(label, Modifier.padding(vertical = 10.dp), fontSize = 15.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (selected) MaterialTheme.colorScheme.onSurface else muted)
+                    if (selected) Spacer(Modifier.align(Alignment.BottomCenter).size(24.dp, 3.dp)
+                        .background(gold, RoundedCornerShape(3.dp)))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Feed(state: BriefState) {
+    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+        FeedHeader(state)
+        FeedFilters(state)
+        HorizontalDivider()
         val issue = state.feedIssue
         if (issue != null) {
             Surface(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp), color = Color(0xffffedd9)) {
+                shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.tertiaryContainer) {
                 Column(Modifier.padding(14.dp)) {
-                    Text(issue, color = Color(0xff743815))
+                    Text(issue, color = warning)
                     if (state.items.isNotEmpty()) Hint("下方为上次加载的内容 · " +
                         Instant.ofEpochSecond(state.feedUpdated).label("MM-dd HH:mm"))
                     TextButton(state::refresh, enabled = !state.busy) { Text("重新加载") }
@@ -184,34 +250,11 @@ private fun Feed(state: BriefState) {
         }
         key(state.watch, state.category) {
             LazyVerticalGrid(columns = GridCells.Adaptive(360.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                contentPadding = PaddingValues(bottom = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(state.items, key = { it.getString("id") }) { row ->
                     val selected = state.article?.optString("id") == row.getString("id")
-                    Surface(shape = RoundedCornerShape(16.dp), color = if (selected) mint else Color.White,
-                        modifier = Modifier.fillMaxWidth()
-                        .clickable(enabled = !state.busy) { state.open(row.getString("id")) }) {
-                        Column(Modifier.padding(17.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(Instant.ofEpochSecond(row.getLong("published")).label("HH:mm"),
-                                    fontWeight = FontWeight.Bold, color = pine, fontSize = 14.sp)
-                                Text("   " + row.getString("source"), fontSize = 13.sp, color = muted,
-                                    modifier = Modifier.weight(1f))
-                                sections[row.optString("category")]?.takeIf { it != "全部" }?.let {
-                                    Text(it + "  ", fontSize = 13.sp, color = pine)
-                                }
-                                if (row.getInt("importance") >= 70) Text("重磅", color = Color(0xffaf5019), fontSize = 13.sp)
-                            }
-                            Text(row.getString("title"), fontWeight = FontWeight.SemiBold, fontSize = 18.sp,
-                                lineHeight = 26.sp, minLines = 2)
-                            val stocks = row.getJSONArray("stocks")
-                            val labels = List(minOf(3, stocks.length())) {
-                                stocks.getJSONObject(it).getString("name")
-                            }.filter { it.isNotBlank() }
-                            if (labels.isNotEmpty()) Text(labels.joinToString("   ·   "), fontSize = 13.sp, color = pine)
-                        }
-                    }
+                    NewsEntry(row, selected, !state.busy) { state.open(row.getString("id")) }
                 }
                 if (state.cursor.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                     TextButton(state::next, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("加载更多") }
@@ -222,10 +265,51 @@ private fun Feed(state: BriefState) {
 }
 
 @Composable
+private fun NewsEntry(row: JSONObject, selected: Boolean, enabled: Boolean, open: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    val time = Instant.ofEpochSecond(row.getLong("published")).label("HH:mm")
+    val category = sections[row.optString("category")]?.takeUnless { it == "全部" }
+    val important = row.getInt("importance") >= 70
+    val stocks = row.getJSONArray("stocks")
+    val names = List(minOf(3, stocks.length())) { stocks.getJSONObject(it).getString("name") }
+        .filter(String::isNotBlank)
+    Surface(onClick = open, enabled = enabled, modifier = Modifier.fillMaxWidth(),
+        color = if (selected) palette.secondaryContainer else palette.surface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
+                val inlineTime = maxWidth < 270.dp * LocalDensity.current.fontScale
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (!inlineTime) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(time, color = palette.onSurface, fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 21.sp)
+                            if (important) Surface(color = gold, shape = RoundedCornerShape(4.dp)) {
+                                Text("重磅", Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    color = masthead, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val metadata = listOfNotNull(if (inlineTime) time else null,
+                            if (inlineTime && important) "重磅" else null, row.getString("source"), category)
+                        Text(metadata.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
+                            color = if (inlineTime && important) warning else muted)
+                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
+                        if (names.isNotEmpty()) Text(names.joinToString("  ·  "),
+                            style = MaterialTheme.typography.bodySmall, color = muted)
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp)
+        }
+    }
+}
+
+@Composable
 internal fun PageHeader(title: String, back: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") }
-        Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+    Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = accent) }
+        Text(title, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -255,8 +339,9 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
             row.optJSONArray("reasons")?.let { reasons ->
                 val labels = List(reasons.length()) { reasons.getString(it) }
                 if (labels.isNotEmpty()) Text("重要性 ${row.getInt("importance")}  ·  " +
-                    labels.joinToString("  ·  "), color = pine, fontSize = 13.sp)
+                    labels.joinToString("  ·  "), color = accent, fontSize = 13.sp)
             }
+            HorizontalDivider()
             val content = row.getString("content")
             if (document != null) {
                 val count = document.optInt("page_count")
@@ -265,7 +350,7 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
                     val ocrCount = document.getJSONArray("ocr_pages").length()
                     val label = if (isPdf) "PDF · $count 页" else "披露平台正文 · $count 段"
                     Text(label + if (ocrCount > 0) " · $ocrCount 页含 OCR，请核对数字" else "",
-                        color = pine, fontWeight = FontWeight.SemiBold)
+                        color = accent, fontWeight = FontWeight.SemiBold)
                     Text(content.take(225).replace('\u000c', '\n'), maxLines = 5,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, lineHeight = 25.sp)
                     Button({ reading = true }) { Text("阅读全文") }
@@ -311,9 +396,9 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
                     sourceLink(other.optString("url"), "同一事件 · " + other.getString("source") + " ↗")
                 }
             }
-            Surface(shape = RoundedCornerShape(18.dp), color = Color(0xffe2efe8)) {
+            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primaryContainer) {
                 Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("AI 解读", color = pine, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                    Text("AI 解读", color = accent, fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     if (!row.canExplain()) {
                         val missing = document?.optJSONArray("missing_pages")
                         val reason = if (missing != null && missing.length() > 0) {
@@ -348,9 +433,8 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
 }
 
 @Composable
-private fun Settings(state: BriefState, updates: AppUpdates, back: () -> Unit) {
+private fun Settings(state: BriefState, back: () -> Unit) {
     val context = LocalContext.current
-    var stocks by remember { mutableStateOf(state.prefs.stocks) }
     var industries by remember { mutableStateOf(state.prefs.industries) }
     var time by remember { mutableStateOf(state.prefs.time) }
     var enabled by remember { mutableStateOf(state.prefs.enabled) }
@@ -364,49 +448,51 @@ private fun Settings(state: BriefState, updates: AppUpdates, back: () -> Unit) {
     val config = Model(base.trim().trimEnd('/'), name.trim(), secret.trim())
     Column {
         PageHeader("设置", back)
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("自选与提醒", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Field("股票代码或名称，逗号分隔", stocks) { stocks = it }
-            Field("行业或标签，逗号分隔", industries) { industries = it }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("每日汇总", Modifier.weight(1f))
-                Switch(enabled, {
-                    if (it && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    else enabled = it
-                })
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Section("行业与提醒") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Field("行业或标签，逗号分隔", industries) { industries = it }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("每日汇总", Modifier.weight(1f))
+                        Switch(enabled, {
+                            if (it && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            else enabled = it
+                        })
+                    }
+                    if (enabled) {
+                        TextButton({
+                            val parts = time.split(":")
+                            TimePickerDialog(context, { _, hour, minute ->
+                                time = String.format(Locale.US, "%02d:%02d", hour, minute)
+                            }, parts[0].toInt(), parts[1].toInt(), true).show()
+                        }) { Text("北京时间 $time 起提醒　›") }
+                        Text(if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
+                            "系统通知已关闭，请在系统设置中允许通知" else
+                            "股票和行业都留空时汇总全部资讯。系统后台调度可能延迟提醒。", color = muted, fontSize = 13.sp)
+                    }
+                    Button({ state.saveReminders(industries, enabled, time) }, enabled = !state.busy) {
+                        Text("保存行业与提醒")
+                    }
+                }
             }
-            if (enabled) {
-                TextButton({
-                    val parts = time.split(":")
-                    TimePickerDialog(context, { _, hour, minute ->
-                        time = String.format(Locale.US, "%02d:%02d", hour, minute)
-                    }, parts[0].toInt(), parts[1].toInt(), true).show()
-                }) { Text("北京时间 $time 起提醒　›") }
-                Text(if (!context.getSystemService(NotificationManager::class.java).areNotificationsEnabled())
-                    "系统通知已关闭，请在系统设置中允许通知" else
-                    "自选留空时汇总全部资讯。系统后台调度可能延迟提醒。", color = muted, fontSize = 13.sp)
+            Section("我的模型") {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("模型名称可手动输入，或填好 HTTPS 地址和密钥后点右侧箭头选择。密钥加密保存在本机。", color = muted, fontSize = 14.sp)
+                    Field("服务地址（含 /v1 等路径）", base) {
+                        if (it != base) secret = ""
+                        base = it
+                    }
+                    Field("API Key", secret, true) { secret = it }
+                    key(config.base, config.key) {
+                        ModelPicker(config, name, !state.busy) { name = it }
+                    }
+                    Row {
+                        Button({ state.saveModel(config) }, enabled = config.valid() && !state.busy) { Text("保存模型") }
+                        if (state.model.valid()) TextButton({ state.saveModel(null) }, enabled = !state.busy) { Text("删除配置") }
+                    }
+                }
             }
-            Button({ state.save(Prefs(stocks, industries, enabled, time)) }, enabled = !state.busy) {
-                Text("保存自选与提醒")
-            }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            Text("我的模型", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("模型名称可手动输入，或填好 HTTPS 地址和密钥后点右侧箭头选择。密钥加密保存在本机。", color = muted, fontSize = 14.sp)
-            Field("服务地址（含 /v1 等路径）", base) {
-                if (it != base) secret = ""
-                base = it
-            }
-            Field("API Key", secret, true) { secret = it }
-            key(config.base, config.key) {
-                ModelPicker(config, name, !state.busy) { name = it }
-            }
-            Row {
-                Button({ state.saveModel(config) }, enabled = config.valid() && !state.busy) { Text("保存模型") }
-                if (state.model.valid()) TextButton({ state.saveModel(null) }, enabled = !state.busy) { Text("删除配置") }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 12.dp))
-            ServiceCheck(state)
             TextButton(state::checkSources, enabled = !state.busy) { Text("查看采集状态") }
             state.sources.forEach { item ->
                 val last = item.optLong("last_ok")
@@ -416,7 +502,7 @@ private fun Settings(state: BriefState, updates: AppUpdates, back: () -> Unit) {
                 val problem = item.optString("message")
                 val next = if (item.optInt("failures") > 0)
                     "，预计 " + Instant.ofEpochSecond(item.getLong("next_try")).label("HH:mm") + " 重试" else ""
-                Surface(shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(item.getString("name"), fontWeight = FontWeight.SemiBold)
                         Text("上次成功  " + stamp, color = muted, fontSize = 13.sp)
@@ -429,19 +515,41 @@ private fun Settings(state: BriefState, updates: AppUpdates, back: () -> Unit) {
                                 Text("失败 ${daily.optInt("errors")} 轮  ·  未重叠 ${daily.optInt("gaps")} 轮",
                                     color = muted, fontSize = 13.sp)
                         }
-                        if (problem.isNotBlank()) Text(problem + next, color = Color(0xff914313), fontSize = 13.sp)
+                        if (problem.isNotBlank()) Text(problem + next, color = warning, fontSize = 13.sp)
                     }
                 }
             }
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("版本 " + BuildConfig.VERSION_NAME, Modifier.weight(1f), color = muted)
-                TextButton({ updates.checkVersion(true) }, enabled = !updates.checking) {
+
+        }
+    }
+}
+
+
+@Composable
+private fun Profile(state: BriefState, updates: AppUpdates) {
+    Column {
+        RootTitle("我的")
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Section("当前账号") {
+                Text(state.session?.email.orEmpty(), style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton({ state.settings = true }, Modifier.fillMaxWidth(), enabled = state.ready && !state.busy,
+                    shape = RoundedCornerShape(10.dp)) {
+                    Icon(Icons.Default.Settings, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("行业、提醒与模型设置")
+                }
+                if (!state.ready && !state.busy) TextButton(state::refresh) { Text("重新加载账号设置") }
+            }
+            Section("应用与更新") {
+                ServiceCheck(state)
+                Button({ updates.checkVersion(true) }, Modifier.fillMaxWidth(), enabled = !updates.checking,
+                    shape = RoundedCornerShape(8.dp), colors = actionColors()) {
                     Text(if (updates.checking) "检查中…" else "检查更新")
                 }
             }
-            Text(state.session?.email.orEmpty(), color = muted)
-            TextButton(state::logout, enabled = !state.busy) { Text("退出登录") }
+            TextButton(state::logout, enabled = !state.busy) { Text("退出登录", color = MaterialTheme.colorScheme.error) }
         }
     }
 }

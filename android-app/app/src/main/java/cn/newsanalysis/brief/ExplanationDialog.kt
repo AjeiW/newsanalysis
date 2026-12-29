@@ -8,7 +8,6 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -55,7 +54,7 @@ internal fun ExplainButton(
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Hint("正在请求模型，请勿重复提交。")
                 }
-                error?.let { Hint(it, Color(0xff934219)) }
+                error?.let { Hint(it, warning) }
                 answer?.let {
                     Text(it)
                     Hint("已加密缓存，重复查看不扣额度。请对照下方编号核实，模型解释可能有误，不作为交易指令。")
@@ -72,7 +71,7 @@ internal fun ExplainButton(
                         Text("本次附带个人风险摘要")
                     }
                     if (personal) Hint("包含仓位占比、上限、是否有现金缺口和评估限制。不会自动附加金额、份额或其他基金代码。",
-                        Color(0xff934219))
+                        warning)
                 }
                 if (pages > 0) OutlinedTextField(number,
                     { number = it.filter(Char::isDigit).take(5) }, singleLine = true, enabled = !state.busy,

@@ -16,6 +16,10 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 
+internal enum class MainTab(val title: String) {
+    HOME("首页"), WATCHLIST("自选"), FUNDS("基金"), HOLDINGS("持仓"), PROFILE("我的")
+}
+
 class BriefState(app: Application) : AndroidViewModel(app) {
     private val vault = Vault(app)
     var session by mutableStateOf(vault.session())
@@ -31,7 +35,8 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     var category by mutableStateOf("")
         private set
     var settings by mutableStateOf(false)
-    var fundPage by mutableStateOf(false)
+    internal var tab by mutableStateOf(MainTab.HOME)
+        private set
     var fundQuery by mutableStateOf("")
     var fundWatch by mutableStateOf(true)
         private set
@@ -137,7 +142,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         model = Model()
         analysis = null
         sources = emptyList()
-        fundPage = false
+        tab = MainTab.HOME
         fundWatch = true
         fundQuery = ""
         fundResults = null
@@ -192,10 +197,15 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() = action { load() }
+    internal fun selectTab(target: MainTab) {
+        if (target == tab || busy || session == null) return
+        tab = target
+        if (target == MainTab.FUNDS && fundResults == null) searchFunds(fundWatch)
+    }
+
     fun searchFunds(watchOnly: Boolean) = action {
         article = null
         fund = null
-        fundPage = true
         fundWatch = watchOnly
         fundResults = null
         if (watchOnly) fundQuery = ""
@@ -205,19 +215,20 @@ class BriefState(app: Application) : AndroidViewModel(app) {
 
     fun openFund(code: String) = action {
         val response = withContext(Dispatchers.IO) { api("/funds/$code", session) }
-        if (fundPage) fund = response
+        if (tab == MainTab.FUNDS) fund = response
     }
 
     fun personal(path: String, method: String = "GET", body: JSONObject? = null,
                  done: (JSONObject) -> Unit) = action {
         val owner = session ?: return@action
+        val source = tab
         val result = withContext(Dispatchers.IO) {
             val response = api("/me/$path", owner, method, body)
             if (method == "DELETE" && path.startsWith("reviews/"))
                 vault.clearReviewCache(owner.email, path.substringAfter('/'))
             response
         }
-        if (session === owner && fundPage) done(result)
+        if (session === owner && tab == source) done(result)
     }
 
     fun loadMarket(code: String, path: String, done: (JSONObject) -> Unit) = action {
@@ -258,8 +269,13 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         fundResults = JSONObject(results.toString())
     }
 
-    fun leaveFund() {
-        if (fund != null) fund = null else fundPage = false
+    internal fun navigateBack() {
+        when {
+            settings -> settings = false
+            article != null -> article = null
+            fund != null -> fund = null
+            else -> tab = MainTab.HOME
+        }
     }
     fun next() = action { load(more = true) }
     fun filter(selected: Boolean, section: String) = action {
@@ -275,15 +291,24 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         load()
     }
 
-    fun save(value: Prefs) = action {
+    fun saveStocks(entries: List<String>, onSaved: () -> Unit = {}) =
+        save(prefs.withStocks(entries), "自选股票已保存", onSaved)
+
+    fun saveReminders(industries: String, enabled: Boolean, time: String) =
+        save(prefs.withReminders(industries, enabled, time), "行业与提醒已保存") {
+            settings = false
+        }
+
+    private fun save(value: Prefs, success: String, onSaved: () -> Unit) = action {
+        if (!ready) return@action
         prefs = withContext(Dispatchers.IO) { api("/me/preferences", session, "PUT", value.json()).prefs() }
         DigestJob.schedule(getApplication(), prefs.enabled)
-        settings = false
+        onSaved()
         items = emptyList()
         cursor = ""
         feedUpdated = 0
         load()
-        message = "自选与提醒已保存"
+        message = success
     }
 
     fun saveModel(value: Model?) = action {

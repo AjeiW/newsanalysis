@@ -5,7 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -35,11 +34,11 @@ internal fun ReviewScreen(review: JSONObject, history: Boolean, state: BriefStat
             Text(code + " · " + review.getString("name"), fontWeight = FontWeight.Bold)
             Hint("生成于 " + review.stamp("created") + " · 估值日 " + review.getString("cutoff").ifBlank { "待核实" })
             Hint(review.getString("version") + " · " + study.optString("version", "无回测"))
-            if (expired) Hint("历史记录，仅反映生成时的情况。请重新评估。", Color(0xff934219))
+            if (expired) Hint("历史记录，仅反映生成时的情况。请重新评估。", warning)
         }
         item {
             Section(review.getString("action")) {
-                for (s in review.texts("risks")) Text("• $s", color = Color(0xff934219))
+                for (s in review.texts("risks")) Text("• $s", color = warning)
                 for (s in review.texts("limits")) Text("• $s")
                 for (s in review.texts("reasons")) Hint(s)
                 FundLine("当时卖出条件", review.getString("status"))

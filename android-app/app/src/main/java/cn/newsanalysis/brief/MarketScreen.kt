@@ -22,10 +22,6 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val green = Color(0xff126659)
-private val blue = Color(0xff365db1)
-private val muted = Color(0xff536e68)
-private val grid = Color(0xffdce6e3)
 
 internal fun Double.fmt(digits: Int = 2) = String.format(Locale.ROOT, "%." + digits + "f", this)
 
@@ -84,7 +80,7 @@ internal fun MarketScreen(item: JSONObject, state: BriefState, back: () -> Unit)
                 item {
                     Text(item.getString("name"), fontWeight = FontWeight.Bold, fontSize = 21.sp)
                     val warnings = data.getJSONArray("warnings")
-                    for (i in 0 until warnings.length()) Hint(warnings.getString(i), Color(0xff934219))
+                    for (i in 0 until warnings.length()) Hint(warnings.getString(i), warning)
                 }
                 item {
                     ExplainButton(state, if (portfolio) "季度披露" else "收益风险") { _, _ ->
@@ -126,10 +122,10 @@ private fun Performance(data: JSONObject, etf: Boolean) {
                         FilterChip(n == length, { days = length }, { Text("$length 日") })
                     }
                 }
-                Text(period.getDouble("gain").fmt() + "%", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = green)
-                Hint(if (etf) "前复权收盘价收益" else "含分红再投资及份额折算的净值收益", green)
+                Text(period.getDouble("gain").fmt() + "%", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = accent)
+                Hint(if (etf) "前复权收盘价收益" else "含分红再投资及份额折算的净值收益", accent)
                 val compare = !period.isNull("reference")
-                Hint(data.getString("reference") + if (compare) "   " + period.getDouble("reference").fmt() + "%" else " · 缺数据", blue)
+                Hint(data.getString("reference") + if (compare) "   " + period.getDouble("reference").fmt() + "%" else " · 缺数据", MaterialTheme.colorScheme.secondary)
                 ReturnGraph(points)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Hint(period.getString("start"))
@@ -168,10 +164,13 @@ private fun ReturnGraph(points: List<JSONObject>) {
     val high = (fund + index).max()
     val low = (fund + index).min()
     Hint("区间累计收益   " + low.fmt() + "% 至 " + high.fmt() + "%")
+    val fundColor = accent
+    val benchmark = MaterialTheme.colorScheme.secondary
+    val grid = MaterialTheme.colorScheme.outlineVariant
     Canvas(Modifier.fillMaxWidth().height(145.dp).padding(vertical = 10.dp)) {
         fun y(v: Double) = if (high == low) size.height / 2 else size.height * ((high - v) / (high - low)).toFloat()
         drawLine(grid, Offset(0f, y(0.0)), Offset(size.width, y(0.0)), 1.dp.toPx())
-        for ((values, color) in listOf(index to blue, fund to green)) {
+        for ((values, color) in listOf(index to benchmark, fund to fundColor)) {
             var prev = Offset(0f, y(0.0))
             values.forEachIndexed { i, v ->
                 val next = Offset(size.width * i / values.lastIndex, y(v))
@@ -189,6 +188,11 @@ private fun Candles(bars: List<JSONObject>) {
     val lowest = bars.minOf { it.getDouble("low") }
     val maxVolume = bars.maxOf { it.getDouble("lots") }.coerceAtLeast(1.0)
     Hint("最高 " + highest.fmt(3) + "    最低 " + lowest.fmt(3) + "    点击图表查看当日")
+    val falling = MaterialTheme.colorScheme.secondary
+    val selection = accent
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    val rising = MaterialTheme.colorScheme.error
+    val unchanged = muted
     Canvas(Modifier.fillMaxWidth().height(195.dp).padding(vertical = 10.dp).pointerInput(bars) {
         detectTapGestures { selected = barAt(it.x / size.width, bars.size) }
     }) {
@@ -202,11 +206,11 @@ private fun Candles(bars: List<JSONObject>) {
             val open = b.getDouble("open")
             val close = b.getDouble("close")
             val color = when {
-                close > open -> Color(0xffc44842)
-                close < open -> green
-                else -> Color.Gray
+                close > open -> rising
+                close < open -> falling
+                else -> unchanged
             }
-            if (selected == i) drawLine(blue.copy(alpha = .16f), Offset(x, 0f), Offset(x, size.height), step)
+            if (selected == i) drawLine(selection.copy(alpha = .16f), Offset(x, 0f), Offset(x, size.height), step)
             drawLine(color, Offset(x, y(b.getDouble("high"))), Offset(x, y(b.getDouble("low"))))
             drawLine(color, Offset(x, y(open)), Offset(x, y(close)), width)
             if (open == close) drawLine(color, Offset(x - width / 2, y(open)), Offset(x + width / 2, y(open)))

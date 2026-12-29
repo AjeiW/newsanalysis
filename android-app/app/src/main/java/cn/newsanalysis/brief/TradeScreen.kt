@@ -7,7 +7,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -16,7 +15,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
-private val note = Color(0xff536e68)
 
 internal fun tradePayload(channel: String, buy: Boolean, additional: Boolean,
                           inputs: Map<String, String>): JSONObject {
@@ -77,7 +75,7 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Text(item.getString("name"), fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                Text(code + "  ·  仅试算，不提交订单", color = note, fontSize = 13.sp)
+                Text(code + "  ·  仅试算，不提交订单", color = muted, fontSize = 13.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((key, label) in options) {
                         FilterChip(channel == key, { if (channel != key) { clear(); channel = key; check() } },
@@ -127,7 +125,7 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
                     }
                 }
             }
-            if (expired) item { Text("核对结果已过期，请重新核对。", color = note) }
+            if (expired) item { Text("核对结果已过期，请重新核对。", color = muted) }
             val response = result
             if (response != null) {
                 item {
@@ -139,13 +137,13 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
                     }
                     Section(title) {
                         for (reason in response.strings("reasons"))
-                            Text("· " + reason, color = Color(0xff914313), fontSize = 14.sp)
+                            Text("· " + reason, color = warning, fontSize = 14.sp)
                         val facts = response.getJSONObject("facts")
                         for (key in facts.keys()) FundLine(key, facts.getString(key))
                         HorizontalDivider(Modifier.padding(vertical = 9.dp))
                         Text(if (listed) "仅检查普通竞价委托。请核对券商可卖份额、委托价格和佣金约定。"
                             else "以该份额的基金公告和渠道实际受理为准。按普通开放日估算，特殊开放安排、锁定期、优惠及到账时间请另行核实。",
-                            color = note, fontSize = 13.sp)
+                            color = muted, fontSize = 13.sp)
                     }
                 }
             }

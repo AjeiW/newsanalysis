@@ -16,7 +16,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 
-private val colors = listOf(Color(0xff116756), Color(0xff365db1), Color(0xff9a5514))
+private val colors: List<Color> @Composable get() = listOf(accent, MaterialTheme.colorScheme.secondary, warning)
 
 internal fun JSONObject.netResult(): String =
     if (getInt("trades") == 0) "未成交" else getDouble("gain").fmt() + "%"
@@ -128,15 +128,17 @@ private fun CurveComparison(results: List<JSONObject>) {
     val high = lines.maxOf { it.max() }
     val low = lines.minOf { it.min() }
     Hint("累计收益范围  " + low.fmt() + "% 至 " + high.fmt() + "%")
+    val lineColors = colors
+    val grid = MaterialTheme.colorScheme.outlineVariant
     Canvas(Modifier.fillMaxWidth().height(146.dp).padding(vertical = 10.dp)) {
         fun y(amount: Double) = if (high == low) size.height / 2
             else size.height * ((high - amount) / (high - low)).toFloat()
-        drawLine(Color.LightGray, Offset(0f, y(0.0)), Offset(size.width, y(0.0)))
+        drawLine(grid, Offset(0f, y(0.0)), Offset(size.width, y(0.0)))
         lines.forEachIndexed { i, line ->
             var from = Offset(0f, y(0.0))
             for (j in 1..line.lastIndex) {
                 val to = Offset(size.width * j / line.lastIndex, y(line[j]))
-                drawLine(colors[i], from, to, 1.6.dp.toPx())
+                drawLine(lineColors[i], from, to, 1.6.dp.toPx())
                 from = to
             }
         }
