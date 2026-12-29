@@ -150,7 +150,7 @@ def redemption(lot, rules, now, gross):
                 fee_note="按当前费率试算，顺延日需重查" if not same else "按该批全部赎回试算")
 
 
-def overview(engine, email):
+def overview(engine, email, *, include_earnings=False):
     now = datetime.now(BEIJING)
     days = market.sessions(now)
     expected = days[-1] if days else ""
@@ -158,9 +158,14 @@ def overview(engine, email):
     positions = []
     with engine.connect() as conn:
         plan, rows = records(conn, email)
-        managed = {(code, channel) for code, channel, payload in conn.execute(
-            sa.select(position_events.c.code, position_events.c.channel, position_events.c.payload)
-            .where(position_events.c.email == email)) if payload["status"] == "done"}
+        events = [dict(payload, id=event_id) for event_id, payload in conn.execute(
+            sa.select(position_events.c.id, position_events.c.payload)
+            .where(position_events.c.email == email).order_by(position_events.c.seq))
+            if payload["status"] == "done"]
+        managed = {(event["code"], event["channel"]) for event in events}
+        if include_earnings:
+            from .earnings import history
+            curve = history(conn, rows, events, days)
         for lot in rows:
             if (lot["code"], lot["channel"]) in managed:
                 lot["managed"] = True
@@ -190,6 +195,8 @@ def overview(engine, email):
     cost = sum((D(p["cost"]) for p in positions), D(0))
     result = dict(positions=positions, plan=plan, expected=expected, cost=money(cost),
                   complete=all("value" in p for p in positions), generated=int(now.timestamp()))
+    if include_earnings:
+        result["earnings"] = curve
     if plan:
         result["gap"] = money(max(D(0), D(plan["need"]) - D(plan["cash"])))
     if result["complete"]:

@@ -23,6 +23,34 @@ class TransactionsTest(base.unittest.TestCase):
     def history(self, user=None):
         return self.client.get(base.ROOT+"transactions", headers=user or self.a).json()["items"]
 
+    def test_refresh_without_watch(self):
+        from . import earnings
+        self.add()
+        with base.patch.object(earnings.funds, "sync") as sync, base.patch.object(earnings.time, "sleep"):
+            earnings.refresh(self.db)
+            sync.assert_called_once_with(self.db, "110022")
+
+    def test_earnings(self):
+        self.send("opening", "100", "80", day="2026-12-15")
+        self.send("dividend", amount="2", day="2026-12-16")
+        self.send("reinvest", "10", day="2026-12-16")
+        self.send("split", "220", day="2026-12-16")
+        self.send("buy", "10", "11", day="2026-12-16", confirmed="2026-12-16")
+        self.send("sell", "5", "8", fee="1", day="2026-12-16", confirmed="2026-12-16", order="oldest")
+        self.assertIsNone(self.view()["earnings"][-1]["daily"])
+        with self.db.begin() as conn:
+            for day, price in [("2026-12-15", "2"), ("2026-12-16", "1")]:
+                conn.execute(base.fund_navs.insert().values(code="110022", day=day, unit=price,
+                                                           fetched=1, source="trend"))
+        points = self.view()["earnings"]
+        self.assertEqual([(p["daily"], p["total"]) for p in points],
+                         [(None, "120.00"), ("24.00", "144.00"), ("225.00", "369.00")])
+        self.assertEqual(self.view(self.b)["earnings"], [])
+        sale = self.send("sell", "225", "449", day="2026-12-17", confirmed="2026-12-17")
+        self.assertEqual(self.view()["earnings"][-1]["total"], "368.00")
+        self.assertEqual(self.client.delete(sale, headers=self.a).status_code, 200)
+        self.assertEqual(self.view()["earnings"], points)
+
     def test_alipay_isolated_sale_and_undo(self):
         self.send("buy", "100", "120", channel="other")
         self.send("buy", "50", "60", channel="ttfund")

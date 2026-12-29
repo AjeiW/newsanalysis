@@ -17,7 +17,7 @@ import java.io.IOException
 import java.net.URLEncoder
 
 internal enum class MainTab(val title: String) {
-    HOME("首页"), WATCHLIST("自选"), FUNDS("基金"), HOLDINGS("持仓"), PROFILE("我的")
+    HOME("首页"), WATCHLIST("自选"), FUNDS("基金"), HOLDINGS("持仓"), NEWS("新闻"), PROFILE("我的")
 }
 
 class BriefState(app: Application) : AndroidViewModel(app) {
@@ -170,7 +170,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
                 DigestJob.schedule(getApplication(), prefs.enabled)
                 ready = true
             }
-            fetchPage(more)
+            if (tab == MainTab.NEWS) fetchPage(more)
         } catch (e: IOException) {
             if (e is RequestError && e.status == 401) throw e
             feedIssue = connectionHint(e, backendUrl.startsWith("http://"))
@@ -200,6 +200,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     internal fun selectTab(target: MainTab) {
         if (target == tab || busy || session == null) return
         tab = target
+        if (target == MainTab.NEWS && feedUpdated == 0L) refresh()
         if (target == MainTab.FUNDS && fundResults == null) searchFunds(fundWatch)
     }
 
@@ -218,6 +219,16 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         if (tab == MainTab.FUNDS) fund = response
     }
 
+    internal suspend fun homeBook(): JSONObject {
+        val owner = checkNotNull(session)
+        return try {
+            withContext(Dispatchers.IO) { api("/me/holdings", owner) }
+        } catch (e: RequestError) {
+            if (e.status == 401 && session === owner) clearSession()
+            throw e
+        }
+    }
+
     fun personal(path: String, method: String = "GET", body: JSONObject? = null,
                  done: (JSONObject) -> Unit) = action {
         val owner = session ?: return@action
@@ -229,6 +240,22 @@ class BriefState(app: Application) : AndroidViewModel(app) {
             response
         }
         if (session === owner && tab == source) done(result)
+    }
+
+    internal fun verifyOpening(item: EPosition, done: (String) -> Unit) = action {
+        val owner = session ?: return@action
+        val source = tab
+        val name = withContext(Dispatchers.IO) {
+            val rows = api("/funds?q=" + item.code, owner).rows("items")
+            val fund = rows.firstOrNull { it.getString("code") == item.code && it.optString("market") == "场外基金" }
+                ?: throw RequestError(422, "未找到对应的场外基金，请核对基金代码和份额类别。")
+            val history = api("/me/transactions", owner).rows("items")
+            if (history.any { it.optString("code") == item.code && it.optString("channel") == item.channel &&
+                    it.optString("status") == "done" })
+                throw RequestError(409, "已有该渠道的交易历史，请核对后按实际交易补录。")
+            fund.getString("name")
+        }
+        if (session === owner && tab == source) done(name)
     }
 
     fun loadMarket(code: String, path: String, done: (JSONObject) -> Unit) = action {

@@ -50,7 +50,7 @@ internal fun Watchlist(state: BriefState) {
                     shape = RoundedCornerShape(10.dp), colors = actionColors()) { Text("添加自选") }
                 Spacer(Modifier.height(4.dp))
                 Text("已关注  ${saved.size} / 100", style = MaterialTheme.typography.titleMedium)
-                Hint("首页「仅自选」同时匹配这里的股票和设置中的行业。")
+                Hint("新闻「仅自选」同时匹配这里的股票和设置中的行业。")
                 Spacer(Modifier.height(4.dp))
             }
         }

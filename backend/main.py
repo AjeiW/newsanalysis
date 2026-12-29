@@ -24,7 +24,7 @@ from .collector import BEIJING, backfill, collect, indexed_reports, make_digests
 from .database import (codes, devices, digests, documents, engine_for, insert_once, receipts,
                        report_meta, reports, sessions, source_runs, source_state, users)
 from .documents import DOCUMENT_SOURCES, describe, document_for, process_next
-from . import backtest, funds, holdings, ledger, market, reviews, trade
+from . import backtest, earnings, funds, holdings, ledger, market, reviews, trade
 from .news import CATEGORIES
 from .push import notify
 from .sources import SOURCES
@@ -122,7 +122,8 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
     @asynccontextmanager
     async def lifespan(app):
         tasks = [asyncio.create_task(loop(engine)) for loop in
-                 (schedule, collect_loop, document_loop, funds.fund_loop, backtest.observe_loop)] if jobs else []
+                 (schedule, collect_loop, document_loop, funds.fund_loop, backtest.observe_loop,
+                  earnings.refresh_loop)] if jobs else []
         app.state.workers = tasks
         try:
             yield
@@ -133,7 +134,7 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
             if owns_engine:
                 engine.dispose()
 
-    app = FastAPI(title="财报速递", version="0.8.1", lifespan=lifespan,
+    app = FastAPI(title="财报速递", version="0.8.2", lifespan=lifespan,
                   openapi_url="/openapi.json" if docs else None)
     app.state.workers = []
     prefix = "/api/v1"
@@ -237,7 +238,7 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
 
     @app.get(prefix + "/me/holdings")
     def my_holdings(session=Depends(authenticate)):
-        return dict(holdings.overview(engine, session["email"]), transactions_enabled=True)
+        return dict(holdings.overview(engine, session["email"], include_earnings=True), transactions_enabled=True)
 
     @app.put(prefix + "/me/holdings/{lot_id}")
     def save_lot(lot_id: UUID, body: holdings.Lot, session=Depends(authenticate)):

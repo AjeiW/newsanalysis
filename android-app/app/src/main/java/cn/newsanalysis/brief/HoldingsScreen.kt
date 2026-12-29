@@ -51,6 +51,7 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
     var plan by remember { mutableStateOf(false) }
     var book by remember { mutableStateOf<JSONObject?>(null) }
     var transactions by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
     var history by remember { mutableStateOf(false) }
     var report by remember { mutableStateOf<JSONObject?>(null) }
     var removal by remember { mutableStateOf<String?>(null) }
@@ -64,6 +65,8 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
     }
     fun leave() {
         when {
+            importing && state.busy -> return
+            importing -> { importing = false; reset() }
             state.busy -> back()
             report != null -> reset()
             draft != null && book != null -> draft = null
@@ -86,20 +89,21 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
             }
     }
     val title = when {
+        importing -> "基金E账户对账"
         report != null -> "评估快照"
         draft != null -> if (plan) "资金与风险设置" else if (draft?.has("action") == true) "记交易" else "持仓批次"
         transactions -> "交易记录"
         history -> "历史评估"
         else -> "我的持仓"
     }
-    val root = fund == null && draft == null && report == null && !transactions && !history
+    val root = fund == null && draft == null && report == null && !transactions && !history && !importing
     @Composable
     fun body() {
         Column {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 if (root) RootTitle(title, Modifier.weight(1f))
                 else Box(Modifier.weight(1f)) { PageHeader(title, ::leave) }
-                if (draft == null && report == null)
+                if (draft == null && report == null && !importing)
                     TextButton(::reset, enabled = !state.busy) { Text("刷新") }
             }
             if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -119,6 +123,7 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                     ReviewScreen(review, history, state) { removal = "reviews/" + review.getString("id") }
                 }
                 data == null -> if (!state.busy) Text("未读取到数据，请刷新。", Modifier.padding(16.dp))
+                importing -> EAccountScreen(data, state)
                 transactions -> LazyColumn(contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { Hint("按录入时间倒序。每只基金各渠道可从最近一笔有效记录开始撤回。") }
@@ -142,6 +147,7 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                     val split = splitWindow(maxWidth.value.toInt(), LocalDensity.current.fontScale)
                     @Composable
                     fun summary() {
+                        EarningsCard(data)
                         Section("基金组合 · " + data.optString("expected").ifBlank { "日历待核实" }) {
                             FundLine("含费总成本", data.getString("cost") + " 元")
                             if (data.getBoolean("complete")) {
@@ -150,7 +156,10 @@ internal fun HoldingsScreen(state: BriefState, fund: JSONObject?, back: () -> Un
                             } else Hint("估值不齐，暂不汇总市值、盈亏及仓位。请逐只更新。", warning)
                             Hint("不含已实现收益、现金分红和退出费用。仓位按已录入基金市值计算，不含现金。")
                             if (data.optBoolean("transactions_enabled")) {
-                                OutlinedButton({ transactions = true; reset() }, enabled = !state.busy) { Text("交易记录") }
+                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton({ transactions = true; reset() }, enabled = !state.busy) { Text("交易记录") }
+                                    OutlinedButton({ importing = true }, enabled = !state.busy) { Text("导入基金E账户") }
+                                }
                             } else Hint("服务器尚未启用交易记录，可继续按批次管理持仓。")
                             val profile = data.optJSONObject("plan")
                             if (profile != null) {

@@ -108,10 +108,13 @@ private fun BriefApp(state: BriefState, updates: AppUpdates) {
                 val pages = rememberSaveableStateHolder()
                 when {
                     state.settings -> ReadingColumn { Settings(state, state::navigateBack) }
-                    article != null && tab != MainTab.HOME -> ReadingColumn { Detail(state, article, state::navigateBack) }
+                    article != null && tab != MainTab.NEWS -> ReadingColumn { Detail(state, article, state::navigateBack) }
                     else -> pages.SaveableStateProvider(tab.name) {
                         when (tab) {
-                            MainTab.HOME -> TabLayout(state, article == null) {
+                            MainTab.HOME -> TabLayout(state, true) {
+                                Dashboard(state)
+                            }
+                            MainTab.NEWS -> TabLayout(state, article == null) {
                                 ListAndDetail(article != null, { Feed(state) }) {
                                     if (article != null) key(article.getString("id")) {
                                         Detail(state, article, state::navigateBack)
@@ -143,25 +146,32 @@ internal fun TabLayout(state: BriefState, showBar: Boolean, content: @Composable
         Box(Modifier.weight(1f).fillMaxWidth()) { content() }
         if (showBar) {
             HorizontalDivider()
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp,
-                windowInsets = WindowInsets(0)) {
+            Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).selectableGroup()) {
                 MainTab.entries.forEach { tab ->
                     val selected = state.tab == tab
-                    NavigationBarItem(selected, { state.selectTab(tab) }, enabled = !state.busy,
-                        icon = {
-                            when (tab) {
-                                MainTab.HOME -> Icon(Icons.Default.Home, null)
-                                MainTab.WATCHLIST -> Icon(Icons.Default.Star, null)
-                                MainTab.FUNDS -> Icon(painterResource(R.drawable.nav_funds), null)
-                                MainTab.HOLDINGS -> Icon(painterResource(R.drawable.nav_book), null)
-                                MainTab.PROFILE -> Icon(Icons.Default.Person, null)
+                    Column(Modifier.weight(1f).selectable(selected, enabled = !state.busy, role = Role.Tab) {
+                        state.selectTab(tab)
+                    }.heightIn(min = 68.dp).padding(vertical = 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center) {
+                        Surface(shape = RoundedCornerShape(16.dp),
+                            color = if (selected) gold else MaterialTheme.colorScheme.surface,
+                            contentColor = if (selected) masthead else muted) {
+                            Box(Modifier.size(44.dp, 30.dp), contentAlignment = Alignment.Center) {
+                                when (tab) {
+                                    MainTab.HOME -> Icon(Icons.Default.Home, null)
+                                    MainTab.WATCHLIST -> Icon(Icons.Default.Star, null)
+                                    MainTab.FUNDS -> Icon(painterResource(R.drawable.nav_funds), null)
+                                    MainTab.HOLDINGS -> Icon(painterResource(R.drawable.nav_book), null)
+                                    MainTab.NEWS -> Icon(painterResource(R.drawable.nav_news), null)
+                                    MainTab.PROFILE -> Icon(Icons.Default.Person, null)
+                                }
                             }
-                        },
-                        label = { Text(tab.title, fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
-                        colors = NavigationBarItemDefaults.colors(indicatorColor = gold,
-                            selectedIconColor = masthead, selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unselectedIconColor = muted, unselectedTextColor = muted))
+                        }
+                        Text(tab.title, Modifier.padding(top = 3.dp), fontSize = 12.sp, lineHeight = 17.sp,
+                            color = if (selected) MaterialTheme.colorScheme.onSurface else muted,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+                    }
                 }
             }
         }
