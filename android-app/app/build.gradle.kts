@@ -17,8 +17,8 @@ android {
         applicationId = "cn.newsanalysis.brief"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "0.9.10-dev"
+        versionCode = 25
+        versionName = "0.9.16-dev"
         buildConfigField("String", "API_BASE", "\"$apiBase\"")
     }
     buildFeatures {
@@ -34,7 +34,7 @@ android {
 
 dependencies {
     implementation("com.google.firebase:firebase-messaging:24.1.1")
-    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation(platform("androidx.compose:compose-bom:2025.06.01"))
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

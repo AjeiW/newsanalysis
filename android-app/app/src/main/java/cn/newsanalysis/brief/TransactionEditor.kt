@@ -16,7 +16,7 @@ import java.time.LocalDate
 internal val actions = linkedMapOf("buy" to "买入", "sell" to "卖出", "opening" to "现有持仓",
     "dividend" to "现金分红", "reinvest" to "红利再投", "split" to "份额折算")
 internal val statuses = mapOf("done" to "已确认", "cancelled" to "已撤销", "failed" to "失败")
-internal val channels = mapOf("ttfund" to "天天基金", "alipay" to "支付宝", "other" to "其他渠道", "broker" to "券商")
+internal val channels = mapOf("ttfund" to "天天基金", "alipay" to "支付宝", "tengan" to "腾安基金", "other" to "其他渠道", "broker" to "券商")
 
 @Composable
 private fun Choices(options: Map<String, String>, value: String, select: (String) -> Unit) {
@@ -126,7 +126,8 @@ internal fun TransactionRow(row: JSONObject, enabled: Boolean, undo: () -> Unit)
     val action = row.getString("action")
     Text(row.getString("name") + " · " + actions[action])
     Hint(row.getString("day") + " · " + channels[row.getString("channel")] + " · " +
-        (statuses[status] ?: "已撤回") + if (row.isNull("confirmed")) "" else " · 确认 " + row.getString("confirmed"))
+        (if (status == "archived") "已归档" else statuses[status] ?: "已撤回") +
+            if (row.isNull("confirmed")) "" else " · 确认 " + row.getString("confirmed"))
     if (action != "dividend") Text(row.getString("shares") + " 份")
     if (action !in listOf("split", "reinvest")) Text(row.getString("amount") + " 元")
     if (row.has("realized")) {

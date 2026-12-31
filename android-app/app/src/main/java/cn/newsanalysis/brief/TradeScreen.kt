@@ -1,5 +1,7 @@
 package cn.newsanalysis.brief
 
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -76,7 +78,7 @@ internal fun TradeScreen(item: JSONObject, state: BriefState, back: () -> Unit) 
             item {
                 Text(item.getString("name"), fontSize = 21.sp, fontWeight = FontWeight.Bold)
                 Text(code + "  ·  仅试算，不提交订单", color = muted, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((key, label) in options) {
                         FilterChip(channel == key, { if (channel != key) { clear(); channel = key; check() } },
                             { Text(label) }, enabled = !state.busy)

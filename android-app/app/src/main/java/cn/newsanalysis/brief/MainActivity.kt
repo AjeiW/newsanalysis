@@ -56,8 +56,10 @@ private val sections = linkedMapOf(
     "business" to "企业动态", "industry" to "行业动态", "macro" to "宏观政策", "market" to "市场行情"
 )
 private val china = ZoneOffset.ofHours(8)
-private fun Instant.label(format: String) = DateTimeFormatter.ofPattern(format, Locale.CHINA)
-    .withZone(china).format(this)
+private val timeFormats = listOf("HH:mm", "MM-dd HH:mm", "M 月 d 日   EEEE").associateWith {
+    DateTimeFormatter.ofPattern(it, Locale.CHINA).withZone(china)
+}
+private fun Instant.label(format: String) = timeFormats.getValue(format).format(this)
 
 class MainActivity : ComponentActivity() {
     private val state by viewModels<BriefState>()
@@ -65,6 +67,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        state.foregroundVersion++
         updates.checkVersion()
     }
 
@@ -97,8 +100,8 @@ private fun BriefApp(state: BriefState, updates: AppUpdates) {
     }
     val article = state.article
     val tab = state.tab
-    BackHandler(state.settings || article != null || tab != MainTab.HOME, onBack = state::navigateBack)
-    val atRoot = state.session != null && !state.settings && article == null && state.fund == null
+    BackHandler(state.earningsPage || state.settings || article != null || tab != MainTab.HOME, onBack = state::navigateBack)
+    val atRoot = state.session != null && !state.earningsPage && !state.settings && article == null && state.fund == null
     Scaffold(snackbarHost = {
         SnackbarHost(snackbar, Modifier.padding(bottom = if (atRoot) 80.dp else 0.dp))
     }, modifier = Modifier.imePadding()) { padding ->
@@ -107,6 +110,7 @@ private fun BriefApp(state: BriefState, updates: AppUpdates) {
             else {
                 val pages = rememberSaveableStateHolder()
                 when {
+                    state.earningsPage -> ReadingColumn { EarningsScreen(state) }
                     state.settings -> ReadingColumn { Settings(state, state::navigateBack) }
                     article != null && tab != MainTab.NEWS -> ReadingColumn { Detail(state, article, state::navigateBack) }
                     else -> pages.SaveableStateProvider(tab.name) {
@@ -259,15 +263,22 @@ private fun Feed(state: BriefState) {
             }
         }
         key(state.watch, state.category) {
-            LazyVerticalGrid(columns = GridCells.Adaptive(360.dp),
-                contentPadding = PaddingValues(bottom = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(state.items, key = { it.getString("id") }) { row ->
-                    val selected = state.article?.optString("id") == row.getString("id")
-                    NewsEntry(row, selected, !state.busy) { state.open(row.getString("id")) }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val density = LocalDensity.current
+                val columns = with(density) {
+                    ((constraints.maxWidth + 12.dp.roundToPx()) / (360.dp.roundToPx() + 12.dp.roundToPx())).coerceAtLeast(1)
                 }
-                if (state.cursor.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                    TextButton(state::next, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("加载更多") }
+                val inlineTime = (maxWidth - 12.dp * (columns - 1)) / columns - 32.dp < 270.dp * density.fontScale
+                LazyVerticalGrid(columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(bottom = 20.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(state.items, key = { it.getString("id") }) { row ->
+                        val selected = state.article?.optString("id") == row.getString("id")
+                        NewsEntry(row, inlineTime, selected, !state.busy) { state.open(row.getString("id")) }
+                    }
+                    if (state.cursor.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                        TextButton(state::next, Modifier.fillMaxWidth(), enabled = !state.busy) { Text("加载更多") }
+                    }
                 }
             }
         }
@@ -275,39 +286,40 @@ private fun Feed(state: BriefState) {
 }
 
 @Composable
-private fun NewsEntry(row: JSONObject, selected: Boolean, enabled: Boolean, open: () -> Unit) {
+private fun NewsEntry(row: JSONObject, inlineTime: Boolean, selected: Boolean, enabled: Boolean, open: () -> Unit) {
     val palette = MaterialTheme.colorScheme
-    val time = Instant.ofEpochSecond(row.getLong("published")).label("HH:mm")
-    val category = sections[row.optString("category")]?.takeUnless { it == "全部" }
     val important = row.getInt("importance") >= 70
-    val stocks = row.getJSONArray("stocks")
-    val names = List(minOf(3, stocks.length())) { stocks.getJSONObject(it).getString("name") }
-        .filter(String::isNotBlank)
+    val time = remember(row) { Instant.ofEpochSecond(row.getLong("published")).label("HH:mm") }
+    val metadata = remember(row, inlineTime) {
+        val category = sections[row.optString("category")]?.takeUnless { it == "全部" }
+        listOfNotNull(if (inlineTime) time else null, if (inlineTime && important) "重磅" else null,
+            row.getString("source"), category).joinToString(" · ")
+    }
+    val names = remember(row) {
+        val stocks = row.getJSONArray("stocks")
+        List(minOf(3, stocks.length())) { stocks.getJSONObject(it).getString("name") }
+            .filter(String::isNotBlank).joinToString("  ·  ")
+    }
     Surface(onClick = open, enabled = enabled, modifier = Modifier.fillMaxWidth(),
         color = if (selected) palette.secondaryContainer else palette.surface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-            BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 14.dp)) {
-                val inlineTime = maxWidth < 270.dp * LocalDensity.current.fontScale
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (!inlineTime) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(time, color = palette.onSurface, fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 21.sp)
-                            if (important) Surface(color = gold, shape = RoundedCornerShape(4.dp)) {
-                                Text("重磅", Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    color = masthead, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
-                            }
+            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!inlineTime) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(time, color = palette.onSurface, fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold, fontSize = 14.sp, lineHeight = 21.sp)
+                        if (important) Surface(color = gold, shape = RoundedCornerShape(4.dp)) {
+                            Text("重磅", Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                color = masthead, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold)
                         }
                     }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        val metadata = listOfNotNull(if (inlineTime) time else null,
-                            if (inlineTime && important) "重磅" else null, row.getString("source"), category)
-                        Text(metadata.joinToString(" · "), style = MaterialTheme.typography.bodySmall,
-                            color = if (inlineTime && important) warning else muted)
-                        Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
-                        if (names.isNotEmpty()) Text(names.joinToString("  ·  "),
-                            style = MaterialTheme.typography.bodySmall, color = muted)
-                    }
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(metadata, style = MaterialTheme.typography.bodySmall,
+                        color = if (inlineTime && important) warning else muted)
+                    Text(row.getString("title"), style = MaterialTheme.typography.titleMedium)
+                    if (names.isNotEmpty()) Text(names,
+                        style = MaterialTheme.typography.bodySmall, color = muted)
                 }
             }
             HorizontalDivider(thickness = 0.5.dp)

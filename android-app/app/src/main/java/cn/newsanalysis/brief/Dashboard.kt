@@ -34,16 +34,39 @@ internal fun homeModules(raw: String?): List<HomeModule> {
 }
 
 internal data class HomeBook(val positions: List<JSONObject>, val cost: String, val value: String?,
-    val profit: String?, val date: String, val plan: JSONObject?, val latest: JSONObject?)
+    val profit: String?, val date: String, val plan: JSONObject?, val latest: JSONObject?,
+    val priced: Int)
 
 internal fun readHomeBook(data: JSONObject): HomeBook {
     val positions = data.getJSONArray("positions").let { rows -> List(rows.length()) { rows.getJSONObject(it) } }
     val complete = positions.isNotEmpty() && data.getBoolean("complete") &&
         !data.isNull("value") && !data.isNull("profit")
-    return HomeBook(positions, data.getString("cost"), if (complete) data.getString("value") else null,
-        if (complete) data.getString("profit") else null,
+    val estimate = data.optJSONObject("latest") ?: data.takeIf { complete }
+    return HomeBook(positions, data.getString("cost"), estimate?.getString("value"),
+        estimate?.getString("profit"),
         data.optString("expected").ifBlank { "日期待核实" }, data.optJSONObject("plan"),
-        data.optJSONArray("earnings")?.let { it.optJSONObject(it.length() - 1) })
+        data.optJSONArray("earnings")?.let { it.optJSONObject(it.length() - 1) },
+        estimate?.optInt("count", positions.size) ?: 0)
+}
+
+@Composable
+internal fun ValuationStatus(book: HomeBook) {
+    val pending = book.positions.filter { !it.optBoolean("ledger_only") && !it.has("value") }
+    val ledger = book.positions.count { it.optBoolean("ledger_only") }
+    if (pending.isNotEmpty()) {
+        Hint("待更新 ${pending.size} 只 · 目标日 ${book.date}", warning)
+        pending.forEach { pos ->
+            val price = pos.optJSONObject("latest")
+            val status = when {
+                price == null -> "暂无行情"
+                !price.has("value") -> "折算后待更新 · 上次 " + price.getString("day")
+                else -> "按 " + price.getString("day") + if (pos.optBoolean("etf")) " 收盘价" else " 净值"
+            }
+            Hint(pos.optString("code") + " · " + status)
+        }
+    } else if (book.priced > 0) Hint("估值日期  " + book.date)
+    if (ledger > 0) Hint("另有 $ledger 只仅记账，未计入估值。")
+    if (book.priced < book.positions.size) Hint("已估值 ${book.priced} / ${book.positions.size} 只", warning)
 }
 
 @Composable
@@ -58,7 +81,7 @@ internal fun Dashboard(state: BriefState) {
     var book by remember(id) { mutableStateOf<HomeBook?>(null) }
     var failed by remember { mutableStateOf(false) }
     val needsBook = modules.any { it != HomeModule.WATCH }
-    LaunchedEffect(id, needsBook, refresh) {
+    LaunchedEffect(id, needsBook, refresh, state.foregroundVersion) {
         if (!needsBook) return@LaunchedEffect
         failed = false
         book = null
@@ -92,12 +115,17 @@ internal fun Dashboard(state: BriefState) {
             items(visible, key = { it.name }) { module ->
                 if (module == HomeModule.WATCH || current != null) {
                     Surface(onClick = {
-                        state.selectTab(if (module == HomeModule.WATCH) MainTab.WATCHLIST else MainTab.HOLDINGS)
+                        if (module == HomeModule.RETURN) state.earningsPage = true
+                        else state.selectTab(if (module == HomeModule.WATCH) MainTab.WATCHLIST else MainTab.HOLDINGS)
                     }, enabled = !state.busy, shape = RoundedCornerShape(16.dp)) {
                         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(module.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                Text(if (module == HomeModule.WATCH) "管理 ›" else "查看持仓 ›",
+                                Text(when (module) {
+                                    HomeModule.WATCH -> "管理 ›"
+                                    HomeModule.RETURN -> "查看收益 ›"
+                                    else -> "查看持仓 ›"
+                                },
                                     color = muted, style = MaterialTheme.typography.bodySmall)
                             }
                             if (module == HomeModule.WATCH) {
@@ -159,10 +187,11 @@ private fun BookContent(module: HomeModule, book: HomeBook) {
     if (module == HomeModule.RETURN && book.latest != null) {
         val point = book.latest
         Hint("当日收益（元）  ·  " + point.optString("day"))
-        Text(if (point.isNull("daily")) "—" else point.getString("daily"),
+        Text(if (point.isNull("daily")) point.optString("partial_daily", "—") else point.getString("daily"),
             fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
-        Text("累计收益  " + if (point.isNull("total")) "—" else point.getString("total") + " 元")
-        if (point.isNull("daily") || point.isNull("total")) Hint("部分收益待核实，详情见持仓页", warning)
+        val total = if (point.isNull("total")) point.optString("partial_total", "") else point.getString("total")
+        Text("累计收益  " + if (total.isBlank()) "—" else "$total 元")
+        if (point.isNull("daily") || point.isNull("total")) Hint("仅显示可计算部分，净值日期见持仓页", warning)
         return
     }
     if (book.positions.isEmpty()) {
@@ -175,10 +204,10 @@ private fun BookContent(module: HomeModule, book: HomeBook) {
             val amount = if (income) book.profit else book.value
             Hint(if (income) "持仓浮动盈亏（元）" else "参考市值（元）")
             Text(amount ?: "—", fontSize = 30.sp, lineHeight = 38.sp, fontWeight = FontWeight.Bold)
-            if (amount == null) Hint("估值不齐，请到持仓页更新数据", warning)
+            if (!income && book.profit != null) Text("浮动盈亏  ${book.profit} 元")
             if (income) Hint("不含已实现收益、现金分红和退出费用")
             else Text("含费成本  ${book.cost} 元  ·  ${book.positions.size} 只基金")
-            Hint("估值基准日  ${book.date}")
+            ValuationStatus(book)
         }
         HomeModule.POSITIONS -> {
             Hint("按持仓成本列出前 3 只基金（元）")

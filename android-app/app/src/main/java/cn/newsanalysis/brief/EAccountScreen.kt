@@ -90,7 +90,7 @@ internal fun EAccountScreen(book: JSONObject, state: BriefState) {
                 OutlinedButton({ load(null) }, enabled = idle && saved.isEmpty(), modifier = Modifier.fillMaxWidth()) {
                     Text("试用模拟数据")
                 }
-                if (reading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (reading && !state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if (error.isNotEmpty()) Hint(error, warning)
             }
         }
@@ -115,7 +115,8 @@ internal fun EAccountScreen(book: JSONObject, state: BriefState) {
                 val key = row.code to row.channel
                 val recorded = !file.demo && saved[key] == true
                 Section("${row.code}  ${row.name}") {
-                    Hint("${channels.getValue(row.channel)} · 份额日期 ${row.day} · 第 ${row.row} 行")
+                    val source = channels.getValue(row.channel)
+                    Hint("$source · 份额日期 ${row.day} · 第 ${row.row} 行")
                     Text("表内 ${row.shares.toPlainString()} 份 · " + if (recorded) "已保存期初" else check.status.label)
                     when (check.status) {
                         Match.CHANGED -> {

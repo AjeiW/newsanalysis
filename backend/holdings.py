@@ -1,4 +1,6 @@
 """Account holdings and valuation of remaining shares."""
+import hashlib
+import json
 from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal as D, ROUND_HALF_UP
@@ -80,6 +82,39 @@ def remove(engine, email, lot_id, version):
     return {"ok": True}
 
 
+def position_revision(batches, events):
+    state = (sorted((b["id"], b["version"], b["channel"], b["shares"], b["cost"],
+                     b["bought"], b["confirmed"]) for b in batches),
+             sorted(e["id"] for e in events))
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def remove_position(engine, email, code, revision):
+    with engine.begin() as conn:
+        lock_owner(conn, email)
+        target = (lots.c.email == email) & (lots.c.code == code)
+        batches = [dict(payload, id=key, version=version) for key, version, payload in
+                   conn.execute(sa.select(lots.c.id, lots.c.version, lots.c.payload).where(target))]
+        if not batches:
+            return {"ok": True}
+        scope = (position_events.c.email == email) & (position_events.c.code == code)
+        entries = [dict(payload, id=key) for key, payload in conn.execute(
+            sa.select(position_events.c.id, position_events.c.payload).where(scope))
+            if payload["status"] == "done"]
+        if revision != position_revision(batches, entries):
+            raise HTTPException(409, "持仓已变化，请刷新后重新确认")
+        # Archive the active channels so replay cannot recreate deleted positions.
+        channels = {b["channel"] for b in batches}
+        for entry in entries:
+            if entry["channel"] in channels:
+                key = entry.pop("id")
+                entry["status"] = "archived"
+                conn.execute(position_events.update().where(scope, position_events.c.id == key)
+                             .values(payload=entry))
+        conn.execute(lots.delete().where(target))
+    return {"ok": True}
+
+
 def records(conn, email):
     plan = conn.execute(sa.select(plans).where(plans.c.email == email)).mappings().first()
     rows = conn.execute(sa.select(lots).where(lots.c.email == email)
@@ -105,16 +140,18 @@ def quote(conn, code, etf, expected):
         candidates = []
         for prefix, source in (("", "东方财富"), ("tx:", "腾讯")):
             snapshot = cached(conn, prefix + resource)
-            if snapshot and expected in snapshot["payload"]:
-                bar = snapshot["payload"][expected]
-                if bar["lots"] and bar["amount"] != 0:
-                    candidates.append(dict(price=str(bar["close"]), day=expected,
+            if snapshot:
+                bars = snapshot["payload"]
+                day = max((d for d, bar in bars.items() if d <= expected and bar["lots"]
+                           and bar["amount"] != 0), default=None)
+                if day:
+                    candidates.append(dict(price=str(bars[day]["close"]), day=day,
                                            source=source, checked=snapshot["checked"]))
-        return max(candidates, key=lambda r: r["checked"], default=None)
-    row = conn.execute(sa.select(fund_navs).where(fund_navs.c.code == code, fund_navs.c.day == expected)
-                       .order_by(fund_navs.c.fetched.desc()).limit(1)).mappings().first()
+        return max(candidates, key=lambda r: (r["day"], r["checked"]), default=None)
+    row = conn.execute(sa.select(fund_navs).where(fund_navs.c.code == code, fund_navs.c.day <= expected)
+                       .order_by(fund_navs.c.day.desc(), fund_navs.c.fetched.desc()).limit(1)).mappings().first()
     if row:
-        return dict(price=row["unit"], day=expected, source="天天基金", checked=row["fetched"])
+        return dict(price=row["unit"], day=row["day"], source="天天基金", checked=row["fetched"])
 
 
 def redemption(lot, rules, now, gross):
@@ -163,9 +200,10 @@ def overview(engine, email, *, include_earnings=False):
             .where(position_events.c.email == email).order_by(position_events.c.seq))
             if payload["status"] == "done"]
         managed = {(event["code"], event["channel"]) for event in events}
+        qdii_results = {}
         if include_earnings:
             from .earnings import history
-            curve = history(conn, rows, events, days)
+            curve = history(conn, rows, events, days, qdii_results)
         for lot in rows:
             if (lot["code"], lot["channel"]) in managed:
                 lot["managed"] = True
@@ -173,15 +211,44 @@ def overview(engine, email, *, include_earnings=False):
         for code, batches in groups.items():
             first = batches[0]
             etf = first["market"] == "场内 ETF"
-            q = quote(conn, code, etf, expected)
+            nav_only = funds.src.nav_only(first)
+            ledger_only = first["market"] == "仅记账" and not nav_only
+            latest = None if ledger_only else quote(conn, code, etf, expected)
+            q = latest if latest and latest["day"] == expected else None
             rules = funds.latest_terms(conn, code) if not etf else None
             cost = sum(D(lot["cost"]) for lot in batches)
             total = sum(D(lot["shares"]) for lot in batches)
             pos = dict(code=code, name=first["name"], etf=etf, lots=batches, cost=money(cost),
                        shares=str(total), average=format(cost / total, ".6f"), quote=q)
             positions.append(pos)
-            if not q or any((lot["confirmed"] or lot["bought"]) > expected for lot in batches):
-                pos["warning"] = "缺少可覆盖所有批次的最新收盘价或净值，请更新数据"
+            if include_earnings:
+                pos["revision"] = position_revision(batches, (e for e in events if e["code"] == code))
+            # Display current shares at the last price. Keep dated risk checks and cash flows aligned.
+            if include_earnings and latest:
+                pos["latest"] = dict(latest)
+                if not any(e["code"] == code and e["action"] == "split" and e["day"] > latest["day"]
+                           for e in events):
+                    estimate = total * D(latest["price"])
+                    pos["latest"].update(value=money(estimate), profit=money(estimate - cost))
+            if ledger_only:
+                pos.update(ledger_only=True, warning="该类别仅支持实际份额和成本记账，暂不估值或评估")
+                continue
+            if nav_only:
+                pos["nav_only"] = True
+            if funds.src.qdii(first["name"], first["kind"]):
+                pos["qdii"] = True
+                pos["nav_result"] = qdii_results.get(code)
+            effective = max(lot["confirmed"] or lot["bought"] for lot in batches)
+            if not expected:
+                pos["warning"] = "交易日历待核实"
+                continue
+            if effective > expected:
+                pos["warning"] = f"最新批次于 {effective} 生效，晚于估值日 {expected}"
+                continue
+            if not q:
+                pos["warning"] = f"{expected} 的{'收盘价' if etf else '净值'}暂未取得，后台将自动重试"
+                if pos.get("qdii"):
+                    pos["warning"] = f"{expected} 暂无对应 QDII 净值，可能延迟披露或休市，更新后自动回填"
                 continue
             for lot in batches:
                 gross = D(lot["shares"]) * D(q["price"])
@@ -197,6 +264,15 @@ def overview(engine, email, *, include_earnings=False):
                   complete=all("value" in p for p in positions), generated=int(now.timestamp()))
     if include_earnings:
         result["earnings"] = curve
+        estimates = [p["latest"] for p in positions if "value" in p.get("latest", {})]
+        if estimates:
+            result["latest"] = dict(value=money(sum(D(e["value"]) for e in estimates)),
+                                    profit=money(sum(D(e["profit"]) for e in estimates)),
+                                    count=len(estimates))
+        priced = [p for p in positions if "value" in p]
+        if priced and not result["complete"]:
+            result["partial_value"] = money(sum(D(p["value"]) for p in priced))
+            result["partial_profit"] = money(sum(D(p["profit"]) for p in priced))
     if plan:
         result["gap"] = money(max(D(0), D(plan["need"]) - D(plan["cash"])))
     if result["complete"]:

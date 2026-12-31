@@ -72,7 +72,7 @@ def cents(value):
 
 
 def record(engine, email, event_id, body):
-    fund = funds.lookup(engine, body.code)
+    fund = funds.lookup(engine, body.code, allow_ledger=True)
     etf = fund["market"] == "场内 ETF"
     check(etf == (body.channel == "broker"), "请核对交易渠道")
     today = datetime.now(BEIJING).date()

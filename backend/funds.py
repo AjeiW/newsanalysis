@@ -86,11 +86,13 @@ def search(engine, email, query, watch):
                          (funds.c.market != "").desc(), funds.c.code)
     with engine.connect() as conn:
         rows = conn.execute(stmt.limit(51) if not watch else stmt).mappings().all()
-    return dict(items=[dict(r) for r in (rows if watch else rows[:50])],
+    return dict(items=[dict(r, nav_only=src.nav_only(r), qdii=src.qdii(r["name"], r["kind"]),
+                            ledger_only=not r["market"] and src.ledger_only(r["name"], r["kind"]))
+                       for r in (rows if watch else rows[:50])],
                 more=not watch and len(rows) > 50, updated=state["last_ok"], warning=state["message"])
 
 
-def lookup(engine, code):
+def lookup(engine, code, *, allow_ledger=False):
     if not re.fullmatch("[0-9]{6}", code):
         raise HTTPException(400, "基金代码须为六位数字")
     ensure_directory(engine)
@@ -99,6 +101,8 @@ def lookup(engine, code):
     if not row:
         raise HTTPException(404, "未找到该基金")
     if not row["market"]:
+        if allow_ledger and src.ledger_only(row["name"], row["kind"]):
+            return dict(row, market="仅记账")
         raise HTTPException(422, "暂不支持该类型或份额")
     return dict(row)
 

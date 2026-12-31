@@ -33,8 +33,9 @@ private fun shareDay(value: String): LocalDate {
 private fun statementChannel(raw: String): String? = when (
     raw.replace('（', '(').replace('）', ')').replace(" ", "")
 ) {
-    "蚂蚁(杭州)基金销售有限公司", "蚂蚁基金", "支付宝" -> "alipay"
-    "上海天天基金销售有限公司", "天天基金" -> "ttfund"
+    "蚂蚁(杭州)基金销售有限公司", "蚂蚁(杭州)基金销售", "蚂蚁基金", "支付宝" -> "alipay"
+    "上海天天基金销售有限公司", "上海天天基金销售", "天天基金" -> "ttfund"
+    "腾安基金销售(深圳)", "腾安基金销售(深圳)有限公司" -> "tengan"
     else -> null
 }
 
@@ -61,6 +62,10 @@ internal class ETable {
             return
         }
         fun field(label: String) = values[header.getValue(label)].orEmpty()
+        // The export ends with notes in column A and a print date outside the holding fields.
+        if (columns.all { field(it).isBlank() } &&
+            values["A"].orEmpty().substringBefore('：').substringBefore(':').trim() in
+                setOf("总记录数", "数据来源", "说明", "数量单位", "免责声明")) return
         fun reject(why: String) { issues.add("第 $index 行 · $why") }
         val rawCode = field("基金代码").removeSuffix(".0")
         val name = field("基金名称")

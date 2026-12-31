@@ -1,5 +1,6 @@
 package cn.newsanalysis.brief
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -9,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 
@@ -55,7 +57,9 @@ internal fun Watchlist(state: BriefState) {
             }
         }
         items(saved, key = { it }) { stock ->
-            Surface(Modifier.fillMaxWidth()) {
+            Surface(Modifier.fillMaxWidth().pointerInput(stock, state.busy) {
+                if (!state.busy) detectTapGestures(onLongPress = { removing = stock })
+            }) {
                 Column(Modifier.padding(start = 16.dp, end = 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stock, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)

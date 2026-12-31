@@ -23,6 +23,34 @@ def market(name, kind):
     return "场外基金"
 
 
+def qdii(name, kind):
+    """Only RMB off-exchange units with a published unit NAV."""
+    if not (kind.startswith("QDII-") or kind == "指数型-海外股票"):
+        return False
+    if re.search(r"LOF|后端|场内|美元|美钞|美汇|现钞|现汇|港币|港元|外币|欧元|英镑|日元|澳元|加元|瑞郎|新加坡元|USD|HKD|EUR", name, re.I):
+        return False
+    return "ETF" not in name.upper() or "联接" in name
+
+
+def ledger_only(name, kind):
+    """Additional categories admitted through the transaction ledger."""
+    if qdii(name, kind):
+        return True
+    if kind not in ("货币型-普通货币", "债券型-中短债", "指数型-海外股票"):
+        return False
+    if re.search(r"LOF|REIT|后端|场内|美元|港币|外币|欧元", name, re.I):
+        return False
+    return "ETF" not in name.upper() or "联接" in name
+
+
+def nav_only(item):
+    """Value these holdings without assuming domestic trading or redemption rules."""
+    if qdii(item["name"], item["kind"]):
+        return True
+    return (item["kind"] == "债券型-中短债" and ledger_only(item["name"], item["kind"])
+            and not re.search("QDII|跨境|海外|全球", item["name"], re.I))
+
+
 def special_calendar(item):
     name = item["name"]
     if re.search("持有|锁定|定开|定期开放|滚动|封闭|港股|QDII", name, re.I):

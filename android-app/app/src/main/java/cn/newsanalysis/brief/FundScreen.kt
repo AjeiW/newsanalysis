@@ -60,13 +60,18 @@ internal fun navRange(points: List<NavPoint>, months: Int): List<NavPoint> {
 @Composable
 fun FundScreen(state: BriefState, back: () -> Unit) {
     val fund = state.fund
+    var qdii by remember { mutableStateOf<JSONObject?>(null) }
+    if (qdii != null) {
+        HoldingsScreen(state, qdii) { qdii = null }
+        return
+    }
     var adding by rememberSaveable { mutableStateOf(false) }
     if (adding && fund != null) {
         HoldingsScreen(state, fund) { adding = false }
         return
     }
     ListAndDetail(fund != null, {
-        FundList(state)
+        FundList(state) { qdii = it }
     }) {
         if (fund != null) key(fund.getString("code")) {
             FundDetail(fund, state, back) { adding = true }
@@ -75,7 +80,7 @@ fun FundScreen(state: BriefState, back: () -> Unit) {
 }
 
 @Composable
-private fun FundList(state: BriefState) {
+private fun FundList(state: BriefState, record: (JSONObject) -> Unit) {
     val focus = LocalFocusManager.current
     fun search() {
         focus.clearFocus()
@@ -125,8 +130,10 @@ private fun FundList(state: BriefState) {
                             Column(Modifier.padding(16.dp)) {
                                 Text(item.getString("name"), fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
                                 Spacer(Modifier.height(6.dp))
-                                Text(listOf(code, item.optString("kind"), market.ifBlank { "暂未支持" })
+                                val qdii = item.optBoolean("qdii")
+                                Text(listOf(code, item.optString("kind"), market.ifBlank { if (qdii) "按净值日估算" else "暂未支持" })
                                     .filter(String::isNotBlank).joinToString("  ·  "), color = muted, fontSize = 13.sp)
+                                if (qdii) TextButton({ record(item) }, enabled = !state.busy) { Text("记交易") }
                                 if (item.optBoolean("watched") && !state.fundWatch)
                                     Text("已自选", color = accent, fontSize = 12.sp)
                             }
@@ -187,8 +194,8 @@ internal fun FundLine(label: String, text: String) {
 }
 
 @Composable
-internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+internal fun Section(title: String, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 Spacer(Modifier.size(4.dp, 16.dp).background(gold, RoundedCornerShape(2.dp)))

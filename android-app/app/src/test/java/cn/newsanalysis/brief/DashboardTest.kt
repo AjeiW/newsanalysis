@@ -22,6 +22,17 @@ class DashboardTest {
         assertNull(readHomeBook(sample().put("positions", org.json.JSONArray())).profit)
     }
 
+    @Test fun delayedNavContributesOnlyToLatestValuation() {
+        val data = sample().put("complete", false)
+            .put("latest", JSONObject("""{"value":"103.00","profit":"3.00","count":1}"""))
+            .put("earnings", org.json.JSONArray("""[{"daily":null,"missing":["016453"]}]"""))
+        val book = readHomeBook(data)
+        assertEquals("103.00", book.value)
+        assertEquals("3.00", book.profit)
+        assertEquals(1, book.priced)
+        assertTrue(book.latest!!.isNull("daily"))
+    }
+
     @Test fun unrealizedAndDailyAmountsAreDistinct() {
         assertEquals("-5.00", readHomeBook(sample()).profit)
         assertNull(readHomeBook(sample()).latest)

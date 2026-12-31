@@ -25,7 +25,7 @@ UNKNOWN = "待核实"
 CENT = Decimal("0.01")
 
 
-Channel = Literal["ttfund", "alipay", "broker", "other"]
+Channel = Literal["ttfund", "alipay", "tengan", "broker", "other"]
 
 
 class TradeInput(BaseModel):

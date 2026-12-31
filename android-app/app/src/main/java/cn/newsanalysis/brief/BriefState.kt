@@ -29,11 +29,13 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         private set
     var busy by mutableStateOf(false)
         private set
+    internal var foregroundVersion by mutableStateOf(0)
     var message by mutableStateOf("")
     var watch by mutableStateOf(false)
         private set
     var category by mutableStateOf("")
         private set
+    var earningsPage by mutableStateOf(false)
     var settings by mutableStateOf(false)
     internal var tab by mutableStateOf(MainTab.HOME)
         private set
@@ -147,6 +149,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         fundQuery = ""
         fundResults = null
         fund = null
+        earningsPage = false
         settings = false
         watch = false
         category = ""
@@ -247,13 +250,18 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         val source = tab
         val name = withContext(Dispatchers.IO) {
             val rows = api("/funds?q=" + item.code, owner).rows("items")
-            val fund = rows.firstOrNull { it.getString("code") == item.code && it.optString("market") == "场外基金" }
+            val fund = rows.firstOrNull { it.getString("code") == item.code &&
+                (it.optString("market") == "场外基金" || it.optBoolean("ledger_only")) }
                 ?: throw RequestError(422, "未找到对应的场外基金，请核对基金代码和份额类别。")
             val history = api("/me/transactions", owner).rows("items")
             if (history.any { it.optString("code") == item.code && it.optString("channel") == item.channel &&
                     it.optString("status") == "done" })
                 throw RequestError(409, "已有该渠道的交易历史，请核对后按实际交易补录。")
-            fund.getString("name")
+            fund.getString("name") + when {
+                fund.optBoolean("nav_only") -> "（支持净值估算）"
+                fund.optBoolean("ledger_only") -> "（仅记账，暂不估值）"
+                else -> ""
+            }
         }
         if (session === owner && tab == source) done(name)
     }
@@ -298,6 +306,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
 
     internal fun navigateBack() {
         when {
+            earningsPage -> earningsPage = false
             settings -> settings = false
             article != null -> article = null
             fund != null -> fund = null
@@ -361,6 +370,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     }
 
     fun open(id: String) = action {
+        earningsPage = false
         val row = withContext(Dispatchers.IO) { api("/reports/$id", session) }
         settings = false
         showArticle(row)

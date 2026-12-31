@@ -134,7 +134,7 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
             if owns_engine:
                 engine.dispose()
 
-    app = FastAPI(title="财报速递", version="0.8.2", lifespan=lifespan,
+    app = FastAPI(title="财报速递", version="0.8.7", lifespan=lifespan,
                   openapi_url="/openapi.json" if docs else None)
     app.state.workers = []
     prefix = "/api/v1"
@@ -247,6 +247,10 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
     @app.delete(prefix + "/me/holdings/{lot_id}")
     def delete_lot(lot_id: UUID, version: int = Query(ge=1, le=2147483647), session=Depends(authenticate)):
         return holdings.remove(engine, session["email"], str(lot_id), version)
+
+    @app.delete(prefix + "/me/holdings/by-code/{code}")
+    def delete_position(code: str, revision: str = Query(pattern="^[0-9a-f]{64}$"), session=Depends(authenticate)):
+        return holdings.remove_position(engine, session["email"], code, revision)
 
     @app.put(prefix + "/me/risk-plan")
     def save_plan(body: holdings.Plan, session=Depends(authenticate)):

@@ -22,6 +22,11 @@ def refresh(engine, email, code, research=False):
             position_lots.c.email == email, position_lots.c.code == code))
     if not lot:
         raise HTTPException(404, "未找到该持仓")
+    if funds.src.nav_only(lot):
+        if research:
+            raise HTTPException(422, "该基金支持净值估算，交易规则和赎回条件需另行核实")
+        funds.sync(engine, code)
+        return None
     report = None
     if backtest.supported(lot):
         report = backtest.report(engine, code)

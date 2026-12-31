@@ -36,6 +36,29 @@ class EAccountTest {
     }
 
     @Test
+    fun exportShortNamesAndFooterDoNotHideMalformedHoldings() {
+        val table = ETable()
+        val keys = listOf("I", "C", "N", "B", "J", "G", "H", "L")
+        table.row(5, keys.zip(header).toMap())
+        val holding = keys.zip(base).toMap()
+        table.row(6, holding + ("G" to "腾安基金销售（深圳）"))
+        table.row(7, holding + ("G" to "蚂蚁（杭州）基金销售"))
+        table.row(8, holding + ("G" to "上海天天基金销售"))
+        table.row(22, mapOf("A" to "总记录数： 3 笔"))
+        table.row(23, mapOf("A" to "数据来源：基金E账户App", "M" to "打印时间：2026年12月"))
+        table.row(25, mapOf("A" to "说明："))
+        table.row(26, mapOf("A" to "数量单位：持有份额单位为“份”"))
+        table.row(27, mapOf("A" to "免责声明：基金E账户"))
+        table.row(28, holding + mapOf("A" to "说明：", "B" to ""))
+        val result = table.finish()
+        assertEquals(listOf("第 28 行 · 基金代码无效"), result.issues)
+        val checks = reconcile(result, empty)
+        assertEquals(listOf("tengan", "alipay", "ttfund"), checks.map { it.item.channel })
+        assertEquals(listOf(true, true, true), checks.map { it.canOpen })
+        assertEquals("tengan", openingPayload(checks.first(), "10").getString("channel"))
+    }
+
+    @Test
     fun bundledWorkbookCoversTwoChannelsAndNeverMergesDuplicateRows() {
         val sample = File("src/main/assets/efund_demo.xlsx").inputStream().use { readEAccountFile(it) }
         assertTrue(sample.demo)
