@@ -105,6 +105,8 @@ def replay(entries, quotes, days, *, single_code=None):
             shares[code] += -quantity if action == "sell" else quantity
             if action in ("opening", "buy"):
                 cash[code] -= D(item["amount"])
+                if action == "opening":
+                    cash[code] += D(item.get("prior_realized", 0))
             elif action in ("sell", "dividend"):
                 cash[code] += D(item["amount"])  # Net sale proceeds already exclude fees.
             if effective < days[0] or action == "opening":
@@ -127,16 +129,15 @@ def replay(entries, quotes, days, *, single_code=None):
         total = [v for v in current.values() if v is not None]
         daily = None
         if comparable and (not excluded or any(shares[c] or c in changed for c in comparable)):
-            today = D(money(sum(current[c] for c in comparable)))
-            prior = D(money(sum(previous.get(c, D(0)) for c in comparable)))
-            daily = money(today - prior)
+            # Round the change once, just like each fund's daily detail.
+            daily = money(sum(current[c] - previous.get(c, D(0)) for c in comparable))
         point = dict(day=day, total=None, daily=None, missing=sorted(missing), daily_missing=sorted(excluded))
         if single_code:
             point["value"] = money(shares[single_code] * quotes[single_code][day])
         else:
             # Keep a closed position on its sale date, but not on later dates.
             point["funds"] = [
-                dict(name=names.get(code, code),
+                dict(code=code, name=names.get(code, code),
                      daily=None if code in excluded else money(current[code] - previous.get(code, D(0))))
                 for code in current if shares[code] or code in changed
             ]

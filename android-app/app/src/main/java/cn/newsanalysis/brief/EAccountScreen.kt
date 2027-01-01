@@ -7,13 +7,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +103,7 @@ internal fun EAccountScreen(book: JSONObject, state: BriefState) {
                     Text("可建期初 ${fresh - saved.size}  ·  一致 $same  ·  差异 $changed  ·  待核对 $skipped")
                     Hint("仅核对表内记录。差额可能来自买卖、分红再投或折算，不自动改账。")
                     if (!file.demo) {
-                        Hint("仅新持仓可补填实际成本。点核对时向服务器查询基金代码，确认后才保存期初。")
+                        Hint("新持仓核对基金后补填金额。已导入的期初可从持仓页「查看批次」修改。")
                         if (saved.isNotEmpty()) Hint("已保存 ${saved.size} 笔。换文件前请先返回持仓页刷新余额。")
                     }
                 }
@@ -131,7 +129,7 @@ internal fun EAccountScreen(book: JSONObject, state: BriefState) {
                         Match.NEW -> if (check.canOpen && !recorded) {
                             OutlinedButton({
                                 state.verifyOpening(row) { name -> pending = check to name }
-                            }, enabled = idle) { Text("核对基金并补填成本") }
+                            }, enabled = idle) { Text("核对基金并填写期初") }
                         }
                         Match.SAME -> Unit
                     }
@@ -145,9 +143,13 @@ internal fun EAccountScreen(book: JSONObject, state: BriefState) {
     }
     pending?.let { (check, name) ->
         val row = check.item
-        var cost by remember(check) { mutableStateOf("") }
+        var input by remember(check) { mutableStateOf(OpeningInput()) }
+        val allowPrior = book.optBoolean("opening_edit_enabled")
         val id = remember(check) { UUID.randomUUID().toString() }
-        val body = runCatching { openingPayload(check, cost) }.getOrNull()
+        val body = runCatching {
+            val amounts = input.resolve()
+            openingPayload(check, amounts.cost).also { if (allowPrior) amounts.applyTo(it) }
+        }.getOrNull()
         AlertDialog(onDismissRequest = { if (idle) pending = null },
             title = { Text("确认新增期初持仓") },
             text = {
@@ -155,11 +157,8 @@ internal fun EAccountScreen(book: JSONObject, state: BriefState) {
                     Text("${row.code}  $name")
                     Hint("表内名称 · ${row.name}")
                     Text("${channels.getValue(row.channel)} · ${row.day} · ${row.shares.toPlainString()} 份")
-                    Hint("请核对基金名称和份额类别。填写剩余份额的含费总成本，不能用当前市值代替。")
-                    OutlinedTextField(cost, { cost = it.take(18) }, enabled = idle,
-                        label = { Text("含费总成本（元）") }, singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
-                    if (cost.isNotBlank() && body == null) Hint("金额须大于 0，最多两位小数。", warning)
+                    Hint("请核对基金名称、份额类别和表内份额日期。")
+                    OpeningFields(input, idle, allowPrior) { input = it }
                 }
             }, confirmButton = {
                 TextButton({

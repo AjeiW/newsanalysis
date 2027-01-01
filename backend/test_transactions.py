@@ -23,6 +23,98 @@ class TransactionsTest(base.unittest.TestCase):
     def history(self, user=None):
         return self.client.get(base.ROOT+"transactions", headers=user or self.a).json()["items"]
 
+    def test_opening_correction_and_daily_return(self):
+        code = "026448"
+        with self.db.begin() as conn:
+            conn.execute(base.funds.insert().values(base.STOCK | dict(code=code, name="样本混合A")))
+            for day, unit in [("2026-12-16", "0.8826"), ("2026-12-17", "0.8758")]:
+                conn.execute(base.fund_navs.insert().values(code=code, day=day, unit=unit,
+                                                           fetched=1, source="trend"))
+        path = self.send("opening", "443.76", "531.24", code=code, day="2026-12-16", channel="alipay")
+        before = self.view()["positions"][0]
+        self.assertEqual(before["profit"], "-142.59")
+        original = before["lots"][0]["opening"]
+        self.assertNotIn("before", original)
+        edit = dict(day=original["day"], amount="502.91", shares="443.76", prior_realized="-61.97",
+                    edit_revision=original["edit_revision"])
+        self.assertEqual(self.client.put(path+"/opening", json=edit, headers=self.b).status_code, 404)
+        self.assertEqual(self.client.put(path+"/opening", json=edit, headers=self.a).status_code, 200)
+        self.assertEqual(self.client.put(path+"/opening", json=edit, headers=self.a).status_code, 409)
+        book = self.view()
+        pos = book["positions"][0]
+        self.assertTrue(book["opening_edit_enabled"])
+        self.assertEqual((pos["yesterday_day"], pos["yesterday"]), ("2026-12-17", "-3.02"))
+        self.assertEqual((pos["value"], pos["profit"], pos["gain"]), ("388.65", "-114.26", "-22.72"))
+        self.assertEqual((pos["realized"], pos["latest"]["total"]), ("-61.97", "-176.23"))
+        self.assertEqual(book["earnings"][-1]["total"], "-176.23")
+        self.assertEqual(book["earnings"][-1]["daily"], pos["yesterday"])
+        self.assertIsNone(book["earnings"][0]["daily"])
+        self.assertEqual(self.history()[0]["prior_realized"], "-61.97")
+        self.assertNotEqual(before["revision"], pos["revision"])
+        self.assertEqual(self.client.delete(path, headers=self.a).status_code, 200)
+        self.assertEqual(self.view()["earnings"], [])
+
+    def test_edit_replays_only_one_channel_and_refreshes_undo(self):
+        self.add()
+        path = self.send("opening", "100", "100", prior_realized="12.50", day="2026-12-15")
+        self.assertEqual(self.client.put(path, json=self.body, headers=self.a).status_code, 200)
+        edit = dict(day="2026-12-14", amount="160", shares="80", prior_realized="5.00",
+                    edit_revision=self.history()[0]["edit_revision"])
+        sale = self.send("sell", "40", "50", day="2026-12-16", confirmed="2026-12-16")
+        def change(**fields):
+            return self.client.put(path+"/opening", headers=self.a, json=edit | fields).status_code
+        self.assertEqual(change(), 409)
+        edit["edit_revision"] = self.history()[1]["edit_revision"]
+        before = self.view()["positions"]
+        self.assertEqual(change(day="2026-12-17"), 422)
+        self.assertEqual(change(shares="39"), 422)
+        self.assertEqual(change(channel="ttfund"), 422)
+        self.assertEqual(before, self.view()["positions"])
+        self.assertEqual(change(), 200)
+        self.assertEqual(self.history()[0]["realized"], "-30.00")
+        pos = self.view()["positions"][0]
+        self.assertEqual(pos["cost"], "260.50")
+        self.assertEqual(pos["realized"], "-25.00")
+        self.assertEqual(pos["latest"]["total"], "-5.50")
+        self.assertEqual(self.view()["earnings"][-1]["total"], "-5.50")
+        self.assertEqual(self.client.delete(sale, headers=self.a).status_code, 200)
+        pos = self.view()["positions"][0]
+        self.assertEqual(pos["cost"], "340.50")
+        self.assertEqual(pos["realized"], "5.00")
+        self.assertEqual({lot["channel"]: lot["shares"] for lot in pos["lots"]},
+                         {"other": "80", "ttfund": "100"})
+
+    def test_prior_realized_only_in_opening_and_only_once(self):
+        self.send("buy", "1", "1", expected=422, prior_realized="2")
+        self.send("opening", "1", "1", expected=422, prior_realized="0.001")
+        path = self.send("opening", "10", "15", prior_realized="-8", day="2026-12-15")
+        self.assertEqual(self.client.put(path, json=self.body | {"prior_realized": "0"},
+                                         headers=self.a).status_code, 409)
+        self.send("dividend", amount="2", day="2026-12-16")
+        book = self.view()
+        pos = book["positions"][0]
+        self.assertIsNone(pos["yesterday"])
+        self.assertEqual(pos["latest"]["total"], "-1.00")
+        self.assertEqual(book["earnings"][-1]["total"], "-1.00")
+        self.send("sell", "10", "21", day="2026-12-17", confirmed="2026-12-17")
+        self.assertEqual(self.view()["earnings"][-1]["total"], "0.00")
+
+    def test_closed_opening_replay_after_split_and_reopening(self):
+        path = self.send("opening", "10", "12", day="2026-12-14")
+        self.send("split", "20", day="2026-12-15")
+        self.send("sell", "20", "19", day="2026-12-16", confirmed="2026-12-16")
+        self.send("opening", "5", "8", day="2026-12-17", prior_realized="1")
+        edit = dict(day="2026-12-13", amount="13", shares="11", prior_realized="-2",
+                    edit_revision=self.history()[-1]["edit_revision"])
+        self.assertEqual(self.client.put(path+"/opening", json=edit, headers=self.a).status_code, 200)
+        self.assertEqual(self.history()[1]["realized"], "6.00")
+        book = self.view()
+        pos = book["positions"][0]
+        self.assertEqual((pos["cost"], pos["shares"]), ("8.00", "5"))
+        self.assertEqual(pos["latest"]["total"], "7.00")
+        self.assertEqual(book["earnings"][-1]["total"], "7.00")
+        self.assertIsNone(pos["yesterday"])
+
     def test_bookkeeping_only_categories(self):
         from . import funds
         from fastapi import HTTPException
@@ -156,7 +248,7 @@ class TransactionsTest(base.unittest.TestCase):
         self.assertIsNone(end["daily"])
         for point in (middle, end):
             self.assertCountEqual([f["daily"] for f in point["funds"]], [None, "10.00"])
-            self.assertIn({"name": "样本滚动短债C", "daily": None}, point["funds"])
+            self.assertIn({"code": "016160", "name": "样本滚动短债C", "daily": None}, point["funds"])
 
     def test_daily_details_group_channels_and_drop_closed_funds(self):
         from decimal import Decimal
@@ -172,8 +264,9 @@ class TransactionsTest(base.unittest.TestCase):
         quotes = {"A": {"01": Decimal("1"), "02": Decimal("1.1"), "03": Decimal("1.1")},
                   "B": {"01": Decimal("1")}}
         points = replay(entries, quotes, ["01", "02", "03"])
-        self.assertEqual(points[1]["funds"], [dict(name="A", daily="3.00"), dict(name="B", daily="-2.00")])
-        self.assertEqual(points[2]["funds"], [dict(name="A", daily="0.00")])
+        self.assertEqual(points[1]["funds"], [dict(code="A", name="A", daily="3.00"),
+                                              dict(code="B", name="B", daily="-2.00")])
+        self.assertEqual(points[2]["funds"], [dict(code="A", name="A", daily="0.00")])
 
     def test_refresh_without_watch(self):
         from . import earnings

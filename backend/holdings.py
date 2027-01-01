@@ -2,7 +2,7 @@
 import hashlib
 import json
 from collections import defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal as D, ROUND_HALF_UP
 
 import sqlalchemy as sa
@@ -13,7 +13,7 @@ from . import backtest, funds, market, trade
 from .database import (position_events, fund_navs, fund_series, insert_once, position_lots as lots,
                        risk_plans as plans)
 from .sources import BEIJING
-from .ledger import guard_legacy, lock_owner
+from .ledger import guard_legacy, lock_owner, opening_revisions
 
 
 class Lot(BaseModel):
@@ -85,7 +85,7 @@ def remove(engine, email, lot_id, version):
 def position_revision(batches, events):
     state = (sorted((b["id"], b["version"], b["channel"], b["shares"], b["cost"],
                      b["bought"], b["confirmed"]) for b in batches),
-             sorted(e["id"] for e in events))
+             sorted((e["id"], e.get("edit_version", 0)) for e in events))
     return hashlib.sha256(json.dumps(state).encode()).hexdigest()
 
 
@@ -204,7 +204,23 @@ def overview(engine, email, *, include_earnings=False):
         if include_earnings:
             from .earnings import history
             curve = history(conn, rows, events, days, qdii_results)
+            yesterday = str(now.date() - timedelta(days=1))
+            daily = {f["code"]: f["daily"] for p in curve if p["day"] == yesterday for f in p["funds"]}
+            revisions = opening_revisions(events)
+            openings = {e["id"]: dict({k: v for k, v in e.items() if k != "before"},
+                                       edit_revision=revisions[e["id"]])
+                        for e in events if e["id"] in revisions}
+            realized = defaultdict(D)
+            for e in events:
+                if e["action"] == "opening":
+                    realized[e["code"]] += D(e.get("prior_realized", 0))
+                elif e["action"] == "sell":
+                    realized[e["code"]] += D(e["realized"])
+                elif e["action"] == "dividend":
+                    realized[e["code"]] += D(e["amount"])
         for lot in rows:
+            if include_earnings and lot["id"] in openings:
+                lot["opening"] = openings[lot["id"]]
             if (lot["code"], lot["channel"]) in managed:
                 lot["managed"] = True
             groups[lot["code"]].append(lot)
@@ -223,13 +239,17 @@ def overview(engine, email, *, include_earnings=False):
             positions.append(pos)
             if include_earnings:
                 pos["revision"] = position_revision(batches, (e for e in events if e["code"] == code))
+                pos.update(yesterday_day=yesterday, yesterday=daily.get(code), realized=money(realized[code]))
             # Display current shares at the last price. Keep dated risk checks and cash flows aligned.
             if include_earnings and latest:
                 pos["latest"] = dict(latest)
                 if not any(e["code"] == code and e["action"] == "split" and e["day"] > latest["day"]
                            for e in events):
                     estimate = total * D(latest["price"])
-                    pos["latest"].update(value=money(estimate), profit=money(estimate - cost))
+                    profit = estimate - cost
+                    pos["latest"].update(value=money(estimate), profit=money(profit),
+                                         gain=money(profit * 100 / cost) if cost else None,
+                                         total=money(profit + realized[code]))
             if ledger_only:
                 pos.update(ledger_only=True, warning="该类别仅支持实际份额和成本记账，暂不估值或评估")
                 continue

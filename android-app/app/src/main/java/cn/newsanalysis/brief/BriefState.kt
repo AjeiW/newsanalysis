@@ -51,7 +51,9 @@ class BriefState(app: Application) : AndroidViewModel(app) {
     var cursor by mutableStateOf("")
         private set
     var article by mutableStateOf<JSONObject?>(null)
-    var analysis by mutableStateOf<String?>(null)
+    internal var analysis by mutableStateOf<Explanation?>(null)
+        private set
+    internal var legacyAnalysis by mutableStateOf<String?>(null)
         private set
     var sources by mutableStateOf(listOf<JSONObject>())
         private set
@@ -143,6 +145,7 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         service = null
         model = Model()
         analysis = null
+        legacyAnalysis = null
         sources = emptyList()
         tab = MainTab.HOME
         fundWatch = true
@@ -352,12 +355,28 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         vault.saveModel(email, value)
         model = value ?: Model()
         message = if (value == null) "已删除本机模型配置" else "模型配置已保存到本机"
-        analysis = article?.takeIf { it.canExplain() }?.let { vault.analysis(cacheId(it)) }
+        loadAnalysis()
     }
 
-    private fun cacheId(report: JSONObject) = hash(listOf(session!!.email, report.getString("id"),
-        report.optJSONObject("document")?.optString("checksum") ?: report.optString("content"),
-        model.base, model.name).joinToString("\u0000"))
+    private suspend fun loadAnalysis() {
+        analysis = null
+        legacyAnalysis = null
+        val row = article?.takeIf { it.canExplain() } ?: return
+        val owner = session ?: return
+        val config = model.takeIf { it.valid() } ?: return
+        val (answer, legacy) = withContext(Dispatchers.IO) {
+            val document = row.optJSONObject("document")
+            val cached = if (document == null) vault.analysis(row.newsCacheKey(owner.email, config)) else null
+            val old = if (cached == null) vault.legacyAnalysis(hash(listOf(owner.email, row.getString("id"),
+                document?.optString("checksum") ?: row.optString("content"),
+                config.base, config.name).joinToString("\u0000"))) else null
+            cached to old
+        }
+        if (article === row && session === owner && model == config) {
+            analysis = answer
+            legacyAnalysis = legacy
+        }
+    }
 
     fun checkSources() = action {
         val rows = withContext(Dispatchers.IO) { api("/sources", session).getJSONArray("items") }
@@ -376,9 +395,9 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         showArticle(row)
     }
 
-    private fun showArticle(row: JSONObject) {
+    private suspend fun showArticle(row: JSONObject) {
         article = row
-        analysis = if (row.canExplain()) vault.analysis(cacheId(row)) else null
+        loadAnalysis()
     }
 
     fun requestDocument() = action {
@@ -413,38 +432,45 @@ class BriefState(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    suspend fun cachedExplanation(id: String) = withContext(Dispatchers.IO) { vault.analysis(id) }
+    internal suspend fun cachedExplanation(id: String) = withContext(Dispatchers.IO) { vault.analysis(id) }
 
-    internal fun explainEvidence(evidence: Evidence, question: String, done: (String?, String?) -> Unit) = action {
+    private fun requestExplanation(
+        request: (String, Model) -> Explanation,
+        done: (Explanation?, String?) -> Unit
+    ) = action {
         val owner = session ?: return@action
         val config = model
-        try {
-            val answer = withContext(Dispatchers.IO) {
-                val id = evidence.cacheKey(owner.email, config, question)
-                vault.analysis(id) ?: evidence.explain(config, question).also { vault.cache(id, it) }
-            }
-            if (session === owner && model == config) done(answer, null)
+        val (answer, failure) = try {
+            withContext(Dispatchers.IO) { request(owner.email, config) } to null
         } catch (e: CancellationException) {
             throw e
         } catch (e: RequestError) {
-            done(null, e.message)
+            null to e.message
         } catch (_: IOException) {
-            done(null, "连接或本机缓存失败，请先核对服务和用量。不会自动重试。")
+            null to "连接或本机缓存失败，请先核对服务和用量。不会自动重试。"
         } catch (_: Exception) {
-            done(null, "返回格式或引用未通过校验，未采用解读。服务商可能已计费。")
+            null to "返回格式或引用未通过校验，未采用解读。服务商可能已计费。"
         }
+        if (session === owner && model == config) done(answer, failure)
     }
 
-    fun analyze() = action {
-        val row = article ?: return@action
-        if (!row.canExplain()) return@action
-        val id = cacheId(row)
-        val config = model
-        val result = withContext(Dispatchers.IO) {
-            val text = explain(config, row)
-            vault.cache(id, text)
-            text
+    internal fun explainEvidence(evidence: Evidence, question: String, done: (Explanation?, String?) -> Unit) =
+        requestExplanation({ email, config ->
+            val id = evidence.cacheKey(email, config, question)
+            vault.analysis(id) ?: evidence.explain(config, question).also { vault.cache(id, it) }
+        }, done)
+
+    fun analyze() {
+        val row = article ?: return
+        if (!row.canExplain() || row.optJSONObject("document") != null) return
+        requestExplanation({ email, config ->
+            explain(config, row).also { vault.cache(row.newsCacheKey(email, config), it) }
+        }) { answer, failure ->
+            if (failure != null) message = failure
+            if (article === row && answer != null) {
+                analysis = answer
+                legacyAnalysis = null
+            }
         }
-        if (article === row) analysis = result
     }
 }

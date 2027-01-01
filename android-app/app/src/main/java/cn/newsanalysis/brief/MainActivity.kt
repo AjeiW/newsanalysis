@@ -26,6 +26,8 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -435,17 +437,37 @@ private fun Detail(state: BriefState, row: JSONObject, back: () -> Unit) {
                         ExplainButton(state, "公告摘录", pages = document.optInt("page_count"), unit = unit) { _, n ->
                             documentEvidence(row, n)
                         }
-                        state.analysis?.let {
+                        state.legacyAnalysis?.let {
                             Hint("旧版缓存 · 基于当时正文开头，未按本次选页生成")
                             Text(it, lineHeight = 26.sp)
                         }
                     } else if (state.model.valid()) {
-                        state.analysis?.let { Text(it, lineHeight = 26.sp) }
-                        val scope = if (content.length > 4000) "仅将正文前 4000 个字符" else "将本条资讯"
-                        Text(scope + "发送到 " + Uri.parse(state.model.base).host +
-                            "，使用 " + state.model.name + " 并消耗你的模型额度。", color = muted, fontSize = 13.sp)
-                        Button(state::analyze, enabled = !state.busy) {
-                            Text(if (state.busy) "正在解读…" else if (state.analysis == null) "生成解读" else "重新解读")
+                        val result = remember(row) { BringIntoViewRequester() }
+                        var requested by remember(row) { mutableStateOf(false) }
+                        LaunchedEffect(state.busy, requested) {
+                            if (requested && !state.busy) {
+                                if (state.analysis != null) result.bringIntoView()
+                                requested = false
+                            }
+                        }
+                        state.analysis?.let {
+                            ExplanationContent(it, Modifier.bringIntoViewRequester(result))
+                            Hint("已加密缓存。AI 解读可能有误，请核对原文，不作为交易指令。")
+                        } ?: Hint("先说怎么做，再解释原因和风险。")
+                        state.legacyAnalysis?.let {
+                            Hint("旧版缓存 · 可查看原解读，按新格式生成会消耗额度。")
+                            Text(it, lineHeight = 26.sp)
+                        }
+                        val scope = if (content.length > 4000) "正文前 4000 个字符" else "正文"
+                        Hint("点击后将标题、来源、关联股票和${scope}发送到 " + Uri.parse(state.model.base).host +
+                            "，消耗 " + state.model.name + " 的额度。")
+                        Button({ requested = true; state.analyze() }, enabled = !state.busy) {
+                            Text(when {
+                                state.busy -> "正在解读…"
+                                state.analysis != null -> "重新解读"
+                                state.legacyAnalysis != null -> "按新格式解读"
+                                else -> "生成解读"
+                            })
                         }
                     } else Button({ state.settings = true }) { Text("配置我的模型") }
                 }

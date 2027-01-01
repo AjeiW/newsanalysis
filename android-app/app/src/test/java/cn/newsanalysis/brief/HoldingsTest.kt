@@ -6,6 +6,41 @@ import org.junit.Test
 
 class HoldingsTest {
     @Test
+    fun openingFromAlipayUsesRemainingCostAndNeverSendsSnapshotAsTrade() {
+        val input = OpeningInput(byValue = true, value = "388.65", profit = "−114.26",
+            byTotal = true, total = "-176.23")
+        assertEquals(OpeningAmounts("502.91", "-61.97"), input.resolve())
+        val draft = JSONObject("""{"code":"026448","edit_revision":"v1","amount":"531.24"}""")
+        val fields = mapOf("day" to "2026-12-24", "shares" to "443.76")
+        val edit = openingTransaction(draft, fields, "alipay", input, false)
+        assertEquals(setOf("day", "shares", "amount", "prior_realized", "edit_revision"), edit.keySet())
+        assertEquals("502.91", edit.getString("amount"))
+        assertEquals("-61.97", edit.getString("prior_realized"))
+        assertEquals("v1", edit.getString("edit_revision"))
+        draft.remove("edit_revision")
+        val body = openingTransaction(draft, fields, "alipay", input, true)
+        assertEquals("opening", body.getString("action"))
+        assertEquals("alipay", body.getString("channel"))
+        assertEquals("-61.97", body.getString("prior_realized"))
+        assertFalse(body.has("value"))
+        assertFalse(body.has("profit"))
+    }
+
+    @Test
+    fun openingValidatesMoneyAndIgnoresHiddenInputs() {
+        val manual = OpeningInput(cost = "100", prior = "+3.25", total = "500", byTotal = true)
+        assertEquals(OpeningAmounts("100.00", "3.25"), manual.resolve())
+        assertEquals("0.00", manual.copy(prior = "").resolve().prior)
+        val valued = manual.copy(byValue = true, value = "122.03", profit = "22.01", byTotal = false)
+        assertEquals(OpeningAmounts("100.02", "3.25"), valued.resolve())
+        assertTrue(runCatching { valued.copy(value = "22.01").resolve() }.isFailure)
+        assertTrue(runCatching { valued.copy(profit = "0.001").resolve() }.isFailure)
+        assertTrue(runCatching { manual.copy(prior = "1e2").resolve() }.isFailure)
+        assertTrue(runCatching { valued.copy(byTotal = true, total = "").resolve() }.isFailure)
+        assertTrue(runCatching { valued.copy(value = "-10", profit = "-12").resolve() }.isFailure)
+    }
+
+    @Test
     fun saleKeepsNetAmountAndSharesSeparate() {
         val draft = JSONObject().put("code", "110022")
         val values = mapOf("action" to "sell", "amount" to "148.76", "shares" to "100.01",

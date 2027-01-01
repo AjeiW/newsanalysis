@@ -93,6 +93,6 @@ internal fun EarningsCard(points: List<JSONObject>, selected: Int, onSelect: (In
                 TextButton({ onSelect(points.lastIndex) }, enabled = selected != points.lastIndex) { Text("最新") }
             }
         }
-        Hint("按确认或生效日记账，含已录入的卖出净额和分红。期初按剩余成本计，行情缺失处断开。")
+        Hint("累计收益含已补录的期初历史盈亏、后续卖出盈亏和现金分红。期初不计入当日收益，行情缺失处断开。")
     }
 }

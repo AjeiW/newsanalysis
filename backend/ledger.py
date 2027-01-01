@@ -1,4 +1,6 @@
 """Confirmed trades update lots atomically. Only the latest change per channel can be undone."""
+import hashlib
+from collections import defaultdict
 from datetime import date, datetime
 from decimal import Decimal as D, ROUND_HALF_UP
 from typing import Literal
@@ -21,8 +23,17 @@ class Entry(BaseModel):
     confirmed: date | None = None
     shares: D = Field(default=D(0), ge=0, max_digits=15, decimal_places=4)
     amount: D = Field(default=D(0), ge=0, max_digits=16, decimal_places=2)
+    prior_realized: D = Field(default=D(0), max_digits=16, decimal_places=2)
     fee: D = Field(default=D(0), ge=0, max_digits=16, decimal_places=2)
     order: Literal["oldest", "newest", ""] = ""
+
+
+class OpeningEdit(BaseModel, extra="forbid"):
+    edit_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+    day: date
+    shares: D = Field(gt=0, max_digits=15, decimal_places=4)
+    amount: D = Field(gt=0, max_digits=16, decimal_places=2)
+    prior_realized: D = Field(max_digits=16, decimal_places=2)
 
 
 def lock_owner(conn, email):
@@ -46,6 +57,22 @@ def guard_legacy(conn, email, lot_id, code=None, channel=None):
         raise HTTPException(409, "该渠道已启用交易记录，请从交易记录更正")
 
 
+def opening_revisions(items):
+    # Include later trades as well, so a stale form cannot silently replay new sales.
+    streams = defaultdict(list)
+    for item in items:
+        if item["status"] == "done":
+            streams[item["code"], item["channel"]].append(item)
+    revisions = {}
+    for stream in streams.values():
+        keys = sorted(f"{e['id']}:{e.get('edit_version', 0)}" for e in stream)
+        revision = hashlib.sha256("|".join(keys).encode()).hexdigest()
+        for item in stream:
+            if item["action"] == "opening":
+                revisions[item["id"]] = revision
+    return revisions
+
+
 def history(engine, email):
     seen = set()
     items = []
@@ -59,6 +86,10 @@ def history(engine, email):
                 item["undoable"] = key not in seen
                 seen.add(key)
             items.append(item)
+    revisions = opening_revisions(items)
+    for item in items:
+        if item["id"] in revisions:
+            item["edit_revision"] = revisions[item["id"]]
     return dict(items=items)
 
 
@@ -71,6 +102,12 @@ def cents(value):
     return value.quantize(D(".01"), rounding=ROUND_HALF_UP)
 
 
+def balances(conn, email, code, channel):
+    rows = conn.execute(sa.select(lots).where(
+        lots.c.email == email, lots.c.code == code).order_by(lots.c.id)).mappings()
+    return {r.id: r.payload for r in rows if r.payload["channel"] == channel}
+
+
 def record(engine, email, event_id, body):
     fund = funds.lookup(engine, body.code, allow_ledger=True)
     etf = fund["market"] == "场内 ETF"
@@ -79,12 +116,16 @@ def record(engine, email, event_id, body):
     day = body.confirmed or body.day
     check(date(1990, 1, 1) <= body.day <= day <= today, "请核对申请和确认日期")
     data = body.model_dump(mode="json")
+    check(not body.prior_realized or (body.action == "opening" and body.status == "done"),
+          "历史已实现盈亏只能随期初持仓录入")
+    if not body.prior_realized:
+        data.pop("prior_realized")
     data["name"] = fund["name"]
     with engine.begin() as conn:
         lock_owner(conn, email)
         old = conn.scalar(sa.select(events.c.payload).where(events.c.email == email, events.c.id == event_id))
         if old:
-            if all(old[k] == v for k, v in data.items()):
+            if all(old.get(k) == v for k, v in data.items()) and D(old.get("prior_realized", 0)) == body.prior_realized:
                 return {"ok": True}
             raise HTTPException(409, "记录已变更，请刷新")
         if body.status == "done":
@@ -92,9 +133,7 @@ def record(engine, email, event_id, body):
             if prev:
                 check(str(day) >= (prev.payload["confirmed"] or prev.payload["day"]),
                       "请按确认日期从早到晚录入，同日按实际顺序")
-            rows = conn.execute(sa.select(lots).where(
-                lots.c.email == email, lots.c.code == body.code).order_by(lots.c.id)).mappings()
-            current = {r.id: r.payload for r in rows if r.payload["channel"] == body.channel}
+            current = balances(conn, email, body.code, body.channel)
             check(all((p["confirmed"] or p["bought"]) <= str(day) for p in current.values()),
                   "已有较晚的持仓，请核对是否重复补录")
             data["before"] = {}
@@ -176,6 +215,47 @@ def apply_entry(conn, email, event_id, b, data, current, fund, etf):
             conn.execute(lots.delete().where(match))
     if action == "sell":
         data.update(removed=str(removed), realized=str(cents(b.amount - removed)))
+
+
+def edit_opening(engine, email, event_id, body):
+    check(date(1990, 1, 1) <= body.day <= datetime.now(BEIJING).date(), "请核对期初日期")
+    with engine.begin() as conn:
+        lock_owner(conn, email)
+        target = conn.execute(sa.select(events).where(
+            events.c.email == email, events.c.id == event_id)).mappings().first()
+        if not target:
+            raise HTTPException(404, "未找到期初持仓")
+        code, channel = target.code, target.channel
+        where = scope(events, email, code, channel)
+        active = [dict(r.payload, id=r.id) for r in conn.execute(
+            sa.select(events).where(where).order_by(events.c.seq)).mappings()
+            if r.payload["status"] == "done"]
+        if opening_revisions(active).get(event_id) != body.edit_revision:
+            raise HTTPException(409, "期初或后续交易已变化，请刷新后重试")
+        start = next(i for i, item in enumerate(active) if item["id"] == event_id)
+        opening = active[start]
+        opening.update(body.model_dump(mode="json", exclude={"edit_revision"}),
+                       edit_version=opening.get("edit_version", 0) + 1)
+        previous = (active[start-1]["confirmed"] or active[start-1]["day"]) if start else ""
+        # An opening always starts from an empty channel. Rebuild this suffix and its
+        # undo snapshots together. A failed balance or date check rolls everything back.
+        current = balances(conn, email, code, channel)
+        originals = dict(current)
+        for item in active[start:]:
+            originals.update(item["before"])
+        if current:
+            conn.execute(lots.delete().where(lots.c.email == email, lots.c.code == code,
+                                              lots.c.id.in_(current.keys())))
+        for item in active[start:]:
+            key = item.pop("id")
+            day = item["confirmed"] or item["day"]
+            check(day >= previous, "期初日期须在上一笔与后续交易的生效日期之间")
+            previous = day
+            item["before"] = {}
+            apply_entry(conn, email, key, Entry(**item), item, balances(conn, email, code, channel),
+                        originals.get(key, originals[event_id]), channel == "broker")
+            conn.execute(events.update().where(where, events.c.id == key).values(payload=item))
+    return {"ok": True}
 
 
 def undo(engine, email, event_id):

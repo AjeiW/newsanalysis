@@ -19,6 +19,8 @@ class EvidenceTest {
     }""")
 
     @Test fun personalSummaryRequiresOptInAndNeverSendsRawLots() {
+        assertNull(reviewEvidence(snapshot, false).assessment)
+        assertEquals("仅观察", reviewEvidence(snapshot, true).assessment)
         val public = reviewEvidence(snapshot, false).input("")
         val personal = reviewEvidence(snapshot, true).input("")
         for (text in listOf(public, personal)) {
@@ -30,7 +32,7 @@ class EvidenceTest {
             assertTrue(text.contains("数据过期"))
             assertTrue(text.contains("无可用结果"))
         }
-        for (privateText in listOf("37.45%", "12.00%", "有批次受限", "现金缺口 有", "赎回费待核实")) {
+        for (privateText in listOf("仅观察", "37.45%", "12.00%", "有批次受限", "现金缺口 有", "赎回费待核实")) {
             assertFalse(public.contains(privateText))
             assertTrue(personal.contains(privateText))
         }
@@ -41,17 +43,35 @@ class EvidenceTest {
         val answer = evidence.explain(model, "为什么没有相对收益？") { _, prompt, input ->
             assertEquals(evidence.input("为什么没有相对收益？"), input)
             assertFalse(input.contains(model.key))
-            assertTrue(prompt.contains("交易指令"))
-            """{"points":[{"ref":1,"quote":"指数日期不全","text":"对照收益无法核实。"}]}"""
+            assertTrue(prompt.contains("交易指令") && prompt.contains("先说怎么做"))
+            """{"action":"先核对基金与指数的日期。","points":[
+                {"ref":1,"quote":"指数日期不全","text":"对照收益无法核实。"},
+                {"ref":2,"quote":"缺少有效净值","text":"净值不全会影响比较。","risk":true}]}"""
         }
-        assertTrue(answer.contains("[1] 「指数日期不全」"))
-        for (raw in listOf("{}", """{"points":[]}""",
-            """{"points":[{"ref":3,"quote":"缺少有效净值","text":"无依据"}]}""",
-            """{"points":[{"ref":1,"quote":"缺少有效净值","text":"无依据"}]}""",
-            """{"points":[{"ref":1,"quote":"指数日期不全","text":"收益有50%"}]}""",
-            """{"points":[{"ref":1,"quote":"指数日期不全","text":"建议买入"}]}""")) {
-            assertTrue(runCatching { evidence.explain(model, "") { _, _, _ -> raw } }.isFailure)
+        assertEquals("先核对基金与指数的日期。", answer.action)
+        assertEquals(ExplanationPoint("对照收益无法核实。", "[1] 「指数日期不全」"), answer.points.first())
+        assertEquals(ExplanationPoint("净值不全会影响比较。", "[2] 「缺少有效净值」", true), answer.points.last())
+        assertEquals(answer, Explanation.fromCache(JSONObject(answer.json().toString())))
+    }
+
+    @Test fun validatesActionsAndExplanationsBeforeCaching() {
+        val evidence = Evidence(listOf("指数日期不全", "缺少有效净值"))
+        fun parse(raw: String) = evidence.explain(model, "") { _, _, _ -> raw }
+        for (points in listOf("[]",
+            """[{"ref":3,"quote":"缺少有效净值","text":"无依据"}]""",
+            """[{"ref":1,"quote":"缺少有效净值","text":"无依据"}]""",
+            """[{"ref":1,"quote":"指数日期不全","text":"收益有50%"}]""",
+            """[{"ref":1,"quote":"指数日期不全","text":"建议买入"}]""",
+            """[{"ref":1,"quote":"指数日期不全","text":"没说明原因","risk":true}]""")) {
+            assertTrue(runCatching { parse("""{"action":"先核对日期","points":$points}""") }.isFailure)
         }
+        val raw = JSONObject("""{"points":[{"ref":1,"quote":"指数日期不全","text":"不能直接比较。"}]}""")
+        assertTrue(runCatching { parse(raw.toString()) }.isFailure)
+        for (action in listOf(" ", "买入", "立即减仓", "先等3天", "先核对日期\n建议买入", "持续关注。", "谨慎操作")) {
+            assertTrue(runCatching { parse(raw.put("action", action).toString()) }.isFailure)
+        }
+        assertEquals("先核对赎回费率。", modelObject("""{"action":"先核对赎回费率。"}""").nextStep())
+        assertEquals("先核对申购和赎回限制。", modelObject("""{"action":"先核对申购和赎回限制。"}""").nextStep())
     }
 
     @Test fun cacheSeparatesAccountQuestionScopeModelAndInputVersions() {
@@ -74,7 +94,9 @@ class EvidenceTest {
         val doc = JSONObject("""{"status":"ready","page_count":2,"kind":"pdf","ocr_pages":[2],"checksum":"one"}""")
         val row = JSONObject().put("title","季报").put("source","披露平台").put("published",1797757080)
             .put("document",doc).put("content","前页\u000c" + "文".repeat(4000) + "截去")
-        val text = documentEvidence(row, 2)!!.input("")
+        val evidence = documentEvidence(row, 2)!!
+        val text = evidence.input("")
+        assertEquals("第 2 页 / 共 2 页 · OCR，数字须核对原件 · 仅前 4000 字符，已截断", evidence.scope)
         for (s in listOf("第 2 页","OCR","已截断","2026-12-20")) assertTrue(text.contains(s))
         assertFalse(text.contains("前页") || text.contains("截去"))
         assertNull(documentEvidence(row, 3))

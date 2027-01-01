@@ -3,6 +3,7 @@ package cn.newsanalysis.brief
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.json.JSONObject
 import org.junit.Test
 
@@ -85,14 +86,59 @@ class AnalysisTest {
 
     @Test
     fun rejectsEmptyAndInvalidAnalysis() {
-        for (text in listOf("", "null", "{}", "invalid", """{"conclusion":" ", "sentiment":"neutral"}""",
-                """{"conclusion":"内容","sentiment":"unknown"}""")) {
+        for (text in listOf("", "null", "{}", "invalid", """{"action":"先查公告","conclusion":" ", "sentiment":"neutral"}""",
+                """{"action":"先查公告","conclusion":"内容","sentiment":"unknown"}""",
+                """{"conclusion":"营收增加","sentiment":"neutral"}""")) {
             assertTrue(runCatching { parseAnalysis(text) }.isFailure)
         }
-        val valid = """{"conclusion":"营收增加","sentiment":"neutral","risks":["成本上升"]}"""
+        val response = JSONObject("""{"conclusion":"营收增加","sentiment":"neutral"}""")
+        for (action in listOf(" ", "核对\n公告", "查".repeat(81), "立即 买入", "清仓", "先加仓再看", "卖出一半", "建议赎回")) {
+            assertTrue(runCatching { parseAnalysis(response.put("action", action).toString()) }.isFailure)
+        }
+        response.put("action", "先查公告").put("impact", "建议立即买入")
+        assertTrue(runCatching { parseAnalysis(response.toString()) }.isFailure)
+    }
+
+    @Test
+    fun newsSeparatesActionReasonsRisksAndFiguresRegardlessOfFieldOrder() {
+        val valid = """{"conclusion":"营收增加","sentiment":"neutral","risks":["成本上升","成本上升"],
+            "financials":{"revenue":"本季 2 亿元","netProfit":"-30 万元","grossMargin":""},
+            "impact":"收入增长还没带来盈利。","action":"先核对本季成本增长的原因。"}"""
         val result = parseAnalysis("```json\n$valid\n```")
-        assertTrue(result.contains("营收增加"))
-        assertTrue(result.contains("成本上升"))
+        assertEquals("先核对本季成本增长的原因。", result.action)
+        assertEquals(listOf(ExplanationPoint("营收增加"), ExplanationPoint("收入增长还没带来盈利。"),
+            ExplanationPoint("成本上升", risk = true)), result.points)
+        assertEquals(listOf("消息倾向　中性", "营收　本季 2 亿元", "净利润　-30 万元"), result.figures)
+        assertEquals(result, Explanation.fromCache(JSONObject(result.json().toString())))
+    }
+
+    @Test
+    fun newsUsesOnlyVisibleInputsAndSeparatesPromptBasedCacheFromOldSummaries() {
+        val model = Model("https://example.org/v1", "demo", "never-send-in-body")
+        val row = JSONObject("""{"id":"news","title":"回购","source":"快讯","stocks":[],"private":"secret"}""")
+            .put("content", "文".repeat(4000) + "未发送部分")
+        val key = row.newsCacheKey("alice", model)
+        assertNotEquals(hash(listOf("alice", "news", row.getString("content"), model.base, model.name)
+            .joinToString("\u0000")), key)
+        assertEquals(key, row.newsCacheKey("alice", model.copy(key = "rotated")))
+        assertNotEquals(key, row.newsCacheKey("bob", model))
+        assertNotEquals(key, row.newsCacheKey("alice", model.copy(name = "another")))
+        var calls = 0
+        val result = explain(model, row) { _, prompt, input ->
+            calls++
+            assertTrue(prompt.contains("先说怎么做") && prompt.contains("不预测涨跌"))
+            assertFalse(input.contains(model.key) || input.contains("secret") || input.contains("未发送部分"))
+            assertTrue(JSONObject(input).getBoolean("truncated"))
+            assertEquals(4000, JSONObject(input).getString("content").length)
+            """{"action":"先核对原文。","conclusion":"正文已截断。","sentiment":"neutral"}"""
+        }
+        assertEquals("先核对原文。", result.action)
+        assertEquals(1, calls)
+        row.put("content", "文".repeat(4000))
+        assertNotEquals(key, row.newsCacheKey("alice", model))
+        row.put("document", JSONObject().put("status", "ready"))
+        assertTrue(runCatching { explain(model, row) { _, _, _ -> calls++; "" } }.isFailure)
+        assertEquals(1, calls)
     }
 
     @Test

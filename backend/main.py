@@ -134,7 +134,7 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
             if owns_engine:
                 engine.dispose()
 
-    app = FastAPI(title="财报速递", version="0.8.7", lifespan=lifespan,
+    app = FastAPI(title="财报速递", version="0.8.8", lifespan=lifespan,
                   openapi_url="/openapi.json" if docs else None)
     app.state.workers = []
     prefix = "/api/v1"
@@ -232,13 +232,18 @@ def create_app(engine=None, deliver=send_code, *, jobs=True, docs=True):
     def record_transaction(event_id: UUID, body: ledger.Entry, session=Depends(authenticate)):
         return ledger.record(engine, session["email"], str(event_id), body)
 
+    @app.put(prefix + "/me/transactions/{event_id}/opening")
+    def edit_opening(event_id: UUID, body: ledger.OpeningEdit, session=Depends(authenticate)):
+        return ledger.edit_opening(engine, session["email"], str(event_id), body)
+
     @app.delete(prefix + "/me/transactions/{event_id}")
     def undo_transaction(event_id: UUID, session=Depends(authenticate)):
         return ledger.undo(engine, session["email"], str(event_id))
 
     @app.get(prefix + "/me/holdings")
     def my_holdings(session=Depends(authenticate)):
-        return dict(holdings.overview(engine, session["email"], include_earnings=True), transactions_enabled=True)
+        return dict(holdings.overview(engine, session["email"], include_earnings=True),
+                    transactions_enabled=True, opening_edit_enabled=True)
 
     @app.put(prefix + "/me/holdings/{lot_id}")
     def save_lot(lot_id: UUID, body: holdings.Lot, session=Depends(authenticate)):

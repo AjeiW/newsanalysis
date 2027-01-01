@@ -1,5 +1,6 @@
 package cn.newsanalysis.brief
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -8,10 +9,46 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import java.net.URI
+
+@Composable
+internal fun ExplanationContent(answer: Explanation, modifier: Modifier = Modifier, assessment: String? = null) {
+    val body = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading)
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(4.dp, 16.dp).background(gold, MaterialTheme.shapes.small))
+                    Text("先怎么做", Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge)
+                }
+                Text(answer.action, style = body, fontWeight = FontWeight.Bold)
+                if (assessment != null) Hint("当时的评估 · $assessment", warning)
+            }
+        }
+        for (risk in listOf(false, true)) {
+            val points = answer.points.filter { it.risk == risk }
+            if (points.isEmpty()) continue
+            Text(if (risk) "需要留意" else "为什么", Modifier.semantics { heading() },
+                color = if (risk) warning else accent, style = MaterialTheme.typography.titleMedium)
+            points.forEach { point ->
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(point.text, style = body, color = MaterialTheme.colorScheme.onSurface)
+                    if (point.source.isNotEmpty()) Hint(point.source)
+                }
+            }
+        }
+        if (answer.figures.isNotEmpty()) {
+            HorizontalDivider()
+            Hint(answer.figures.joinToString("\n"))
+        }
+    }
+}
 
 @Composable
 internal fun ExplainButton(
@@ -34,7 +71,8 @@ internal fun ExplainButton(
     val id = remember(owner, model, source, question) {
         if (ready) source?.cacheKey(owner.email, model, question) else null
     }
-    var answer by remember(id) { mutableStateOf<String?>(null) }
+    var answer by remember(id) { mutableStateOf<Explanation?>(null) }
+    var expanded by remember(id) { mutableStateOf(false) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     var checking by remember(id) { mutableStateOf(id != null) }
     val scroll = rememberScrollState()
@@ -49,15 +87,21 @@ internal fun ExplainButton(
         onDismissRequest = { if (!state.busy) open = false },
         title = { Text(title + " · " + if (answer == null) "发送预览" else "解读") },
         text = {
-            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) preview@{
                 if (state.busy) {
                     LinearProgressIndicator(Modifier.fillMaxWidth())
                     Hint("正在请求模型，请勿重复提交。")
                 }
                 error?.let { Hint(it, warning) }
                 answer?.let {
-                    Text(it)
-                    Hint("已加密缓存，重复查看不扣额度。请对照下方编号核实，模型解释可能有误，不作为交易指令。")
+                    ExplanationContent(it, assessment = source?.assessment)
+                    source?.scope?.let { scope -> Hint(scope, warning) }
+                    if (allowPersonal) Hint(if (personal) "含个人摘要，仅反映评估当时的情况。" else "仅使用基金与策略数据。")
+                    Hint("已加密缓存，重复查看不扣额度。请按编号核对原文，AI 解读不作为交易指令。")
+                    OutlinedButton({ expanded = !expanded }, Modifier.fillMaxWidth()) {
+                        Text(if (expanded) "收起材料" else "查看材料或修改提问")
+                    }
+                    if (!expanded) return@preview
                     HorizontalDivider()
                 }
                 if (ready) {
@@ -78,7 +122,8 @@ internal fun ExplainButton(
                     label = { Text("选择第几$unit · 共 $pages $unit") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedTextField(question, { question = it.take(200) }, enabled = !state.busy,
-                    label = { Text("针对材料提问（选填）") }, maxLines = 4)
+                    label = { Text("针对材料提问（选填）") },
+                    placeholder = { Text("留空时先说怎么做，再解释原因") }, maxLines = 4)
                 Hint("问题也会发送，请勿填写密钥、账号或个人金额。每次只使用下方材料。")
                 Text("问题与证据", fontWeight = FontWeight.SemiBold)
                 Text(source?.input(question) ?: "请检查页码或段号。正文不完整时暂停解读。")
